@@ -271,7 +271,7 @@ export function validateAndRepairDraft(
     if (rawRoundupTitles.length !== expected) {
       throw new Error(`Validasi draf AI gagal: roundupTitles berisi ${rawRoundupTitles.length} dari ${expected} item.`);
     }
-    if (rawRoundupSummaries.length !== expected) {
+    if (rawRoundupSummaries.length < expected || rawRoundupSummaries.length > expected + 1) {
       throw new Error(`Validasi draf AI gagal: roundupSummaries berisi ${rawRoundupSummaries.length} dari ${expected} item.`);
     }
 
@@ -283,7 +283,11 @@ export function validateAndRepairDraft(
       }
     }
 
-    const roundupSummaries = rawRoundupSummaries.map((item) => clampAtBoundary(item.replace(/https?:\/\/\S+/g, ""), 360, "…"));
+    // Providers occasionally append one summary too many. Keep the first N in source order
+    // so titles, captions, and carousel slides stay aligned with the requested roundup size.
+    const roundupSummaries = rawRoundupSummaries
+      .slice(0, expected)
+      .map((item) => clampAtBoundary(item.replace(/https?:\/\/\S+/g, ""), 360, "…"));
     if (roundupSummaries.some((summary) => summary.length < 45)) {
       throw new Error("Validasi draf AI gagal: salah satu roundupSummaries terlalu pendek untuk memberi konteks.");
     }

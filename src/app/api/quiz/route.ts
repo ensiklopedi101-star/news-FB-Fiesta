@@ -6,7 +6,7 @@ import { put } from "@vercel/blob";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/auth";
 import { getDb } from "@/lib/db";
-import { quizEditions } from "@/lib/schema";
+import { articles, quizEditions } from "@/lib/schema";
 import { fetchOgImageJpeg } from "@/lib/og-image";
 import { renderQuizCard } from "@/lib/quiz-card";
 import {

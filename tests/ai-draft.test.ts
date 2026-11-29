@@ -133,6 +133,43 @@ test("validateAndRepairDraft accepts lean roundup JSON without paragraphs/slideP
   assert.ok(result.caption.includes("#PopBeezRoundup"));
 });
 
+test("validateAndRepairDraft trims one trailing extra roundup summary but rejects larger count drift", () => {
+  const summaries = [
+    "Grup Luma menyiapkan album mini berisi lima lagu yang dijadwalkan rilis bulan depan.",
+    "Aktor Raka membintangi serial misteri enam episode yang menjalani syuting di tiga kota berbeda.",
+    "Penerbit mengumumkan adaptasi animasi Webtoon Nara setelah komik itu berjalan selama empat tahun.",
+    "Festival PopWave menambah satu panggung setelah tiket awal habis terjual dan menjanjikan daftar penampil tambahan pekan depan.",
+  ];
+  const draft = {
+    title: "Album Mini, Serial Misteri, dan Panggung Festival Baru",
+    roundupTitles: [
+      "Grup Luma Siapkan Album Mini Lima Lagu",
+      "Aktor Raka Bintangi Serial Misteri Enam Episode",
+      "Komik Nara Diadaptasi Menjadi Serial Animasi",
+      "Festival PopWave Tambah Panggung Setelah Tiket Ludes",
+    ],
+    take: "Empat kabar ini membawa pembaruan konkret, dari proyek baru hingga langkah berikutnya yang sudah dijadwalkan.",
+    question: "Beezers paling menanti kabar dari Luma atau PopWave?",
+    narration: "Beezers, Luma menyiapkan album lima lagu, Raka membintangi serial misteri, Nara menuju animasi, dan PopWave menambah panggung baru.",
+    hashtags: ["#PopBeezRoundup", "#Luma", "#Raka", "#Nara", "#PopWave", "#Musik"],
+  };
+  const extraSummary = "Catatan kelima ini tidak termasuk berita roundup dan harus dibuang agar jumlahnya tetap empat.";
+  const input = { roundupCount: 4 };
+  const result = validateAndRepairDraft(JSON.stringify({ ...draft, roundupSummaries: [...summaries, extraSummary] }), input);
+
+  assert.deepEqual(result.roundupSummaries, summaries);
+  assert.deepEqual(result.carouselSlides, summaries);
+  assert.doesNotMatch(result.caption, /Catatan kelima/);
+  assert.throws(
+    () => validateAndRepairDraft(JSON.stringify({ ...draft, roundupSummaries: [...summaries, extraSummary, extraSummary] }), input),
+    /roundupSummaries berisi 6 dari 4 item/,
+  );
+  assert.throws(
+    () => validateAndRepairDraft(JSON.stringify({ ...draft, roundupSummaries: summaries.slice(0, 3) }), input),
+    /roundupSummaries berisi 3 dari 4 item/,
+  );
+});
+
 test("validateAndRepairDraft pinpoints English roundup headlines with an explicit field error", () => {
   const raw = JSON.stringify({
     title: "Kabar Hiburan Pekan Ini",

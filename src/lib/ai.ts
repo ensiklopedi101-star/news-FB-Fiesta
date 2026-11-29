@@ -1,5 +1,12 @@
 import "server-only";
 import { createHash } from "node:crypto";
+import {
+  AI_FALLBACK_RESERVE_MS,
+  AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS,
+  AI_MIN_PROVIDER_BUDGET_MS,
+  AI_MODEL_DISCOVERY_TIMEOUT_MS,
+  getProviderAttemptTimeoutMs,
+} from "@/lib/ai-budget";
 import { PILLARS, type Pillar } from "@/lib/pillars";
 import { VOICE_STYLE_GUIDE, type EditorialVoice } from "@/lib/editorial-voices";
 import { safeProviderError } from "@/lib/ai-error";
@@ -437,17 +444,27 @@ export async function runStructuredAiTask<T>(options: {
   const startedAt = Date.now();
   const budgetMs = Math.min(AI_MAX_BUDGET_MS, Math.max(AI_MIN_BUDGET_MS, Math.round(options.budgetMs ?? AI_TOTAL_TIMEOUT_MS)));
   const deadline = startedAt + budgetMs;
-  const providerTimeout = () => Math.min(AI_PROVIDER_TIMEOUT_MS, deadline - Date.now());
+  const geminiProviders: Array<{ provider: "Gemini" | "Gemini cadangan"; key: string }> = [];
+  if (primaryKey) geminiProviders.push({ provider: "Gemini", key: primaryKey });
+  if (fallbackKey && fallbackKey !== primaryKey) geminiProviders.push({ provider: "Gemini cadangan", key: fallbackKey });
+  const openRouterProviderCount = Number(Boolean(openRouterKey));
+  const providerTimeout = (downstreamProviderCount: number) => getProviderAttemptTimeoutMs(
+    deadline - Date.now(),
+    downstreamProviderCount,
+    AI_PROVIDER_TIMEOUT_MS,
+    AI_FALLBACK_RESERVE_MS,
+  );
   const temperature = options.temperature ?? 0.35;
 
   async function tryProvider(
     provider: AiProviderName,
     model: string,
     call: (timeoutMs: number) => Promise<string>,
+    downstreamProviderCount: number,
   ): Promise<{ data: T; provider: AiProviderName; model: string; elapsedMs: number; attempts: AiProviderAttempt[] } | null> {
-    const timeoutMs = providerTimeout();
-    if (timeoutMs <= 800) {
-      attempts.push({ provider, model, outcome: "skipped", elapsedMs: 0, error: "Batas waktu total AI sudah habis." });
+    const timeoutMs = providerTimeout(downstreamProviderCount);
+    if (timeoutMs <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) {
+      attempts.push({ provider, model, outcome: "skipped", elapsedMs: 0, error: "Batas waktu total AI sudah habis atau dicadangkan untuk fallback." });
       return null;
     }
 
@@ -477,14 +494,20 @@ export async function runStructuredAiTask<T>(options: {
   }
 
   if (groqKey) {
-    const timeoutMs = providerTimeout();
-    const models = timeoutMs > 800 ? (await selectGroqModel(groqKey, Math.min(2_000, timeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER) : [];
+    const downstreamProviderCount = geminiProviders.length + openRouterProviderCount;
+    const discoveryTimeoutMs = providerTimeout(downstreamProviderCount);
+    const models = discoveryTimeoutMs > AI_MIN_PROVIDER_BUDGET_MS
+      ? (await selectGroqModel(groqKey, Math.min(AI_MODEL_DISCOVERY_TIMEOUT_MS, discoveryTimeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER)
+      : [];
     for (const model of models) {
+      if (providerTimeout(downstreamProviderCount) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
       const result = await tryProvider("Groq", model, (attemptTimeout) =>
         callGroqRawJson(groqKey, model, options.systemPrompt, options.prompt, options.groqMaxTokens, attemptTimeout, temperature),
+        downstreamProviderCount,
       );
       if (result) return result;
-      if (/HTTP (?:401|403)|invalid_api_key|unauthorized|permission denied/i.test(attempts.at(-1)?.error || "") || Date.now() >= deadline) break;
+      if (/HTTP (?:401|403)|invalid_api_key|unauthorized|permission denied/i.test(attempts.at(-1)?.error || "")
+        || providerTimeout(downstreamProviderCount) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
     }
     if (models.length === 0) {
       attempts.push({
@@ -492,25 +515,27 @@ export async function runStructuredAiTask<T>(options: {
         model: process.env.GROQ_MODEL?.trim() || "otomatis",
         outcome: "skipped",
         elapsedMs: 0,
-        error: "Tidak ada model teks Groq yang cocok tersedia untuk akun ini.",
+        error: discoveryTimeoutMs <= AI_MIN_PROVIDER_BUDGET_MS
+          ? "Batas waktu total AI sudah habis atau dicadangkan untuk fallback."
+          : "Tidak ada model teks Groq yang cocok tersedia untuk akun ini.",
       });
     }
   }
 
-  const geminiProviders: Array<{ provider: "Gemini" | "Gemini cadangan"; key: string }> = [];
-  if (primaryKey) geminiProviders.push({ provider: "Gemini", key: primaryKey });
-  if (fallbackKey && fallbackKey !== primaryKey) geminiProviders.push({ provider: "Gemini cadangan", key: fallbackKey });
-
-  for (const provider of geminiProviders) {
-    const timeoutMs = providerTimeout();
-    if (timeoutMs <= 800) break;
-    const models = (await selectGeminiModel(provider.key, Math.min(2_000, timeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER);
+  for (const [providerIndex, provider] of geminiProviders.entries()) {
+    const downstreamProviderCount = geminiProviders.length - providerIndex - 1 + openRouterProviderCount;
+    const discoveryTimeoutMs = providerTimeout(downstreamProviderCount);
+    const models = discoveryTimeoutMs > AI_MIN_PROVIDER_BUDGET_MS
+      ? (await selectGeminiModel(provider.key, Math.min(AI_MODEL_DISCOVERY_TIMEOUT_MS, discoveryTimeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER)
+      : [];
     for (const model of models) {
       const result = await tryProvider(provider.provider, model, (attemptTimeout) =>
         callGeminiRawJson(provider.key, model, `${options.systemPrompt}\n\n${options.prompt}`, options.geminiMaxTokens, attemptTimeout, options.geminiSchema, temperature),
+        downstreamProviderCount,
       );
       if (result) return result;
-      if (/HTTP (?:401|403)|API_KEY_INVALID|unauthorized|permission denied/i.test(attempts.at(-1)?.error || "") || Date.now() >= deadline) break;
+      if (/HTTP (?:401|403)|API_KEY_INVALID|unauthorized|permission denied/i.test(attempts.at(-1)?.error || "")
+        || providerTimeout(downstreamProviderCount) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
     }
     if (models.length === 0) {
       attempts.push({
@@ -518,22 +543,27 @@ export async function runStructuredAiTask<T>(options: {
         model: process.env.GEMINI_MODEL?.trim() || "otomatis",
         outcome: "skipped",
         elapsedMs: 0,
-        error: "Tidak ada model teks Gemini yang cocok tersedia untuk akun ini.",
+        error: discoveryTimeoutMs <= AI_MIN_PROVIDER_BUDGET_MS
+          ? "Batas waktu total AI sudah habis atau dicadangkan untuk fallback."
+          : "Tidak ada model teks Gemini yang cocok tersedia untuk akun ini.",
       });
     }
   }
 
-  if (openRouterKey && Date.now() < deadline) {
-    const timeoutMs = providerTimeout();
-    const models = timeoutMs > 800
-      ? (await selectOpenRouterModel(openRouterKey, Math.min(2_000, timeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER)
+  if (openRouterKey) {
+    const discoveryTimeoutMs = providerTimeout(0);
+    const models = discoveryTimeoutMs > AI_MIN_PROVIDER_BUDGET_MS
+      ? (await selectOpenRouterModel(openRouterKey, Math.min(AI_MODEL_DISCOVERY_TIMEOUT_MS, discoveryTimeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER)
       : [];
     for (const model of models) {
+      if (providerTimeout(0) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
       const result = await tryProvider("OpenRouter Free", model, (attemptTimeout) =>
         callOpenRouterRawJson(openRouterKey, model, options.systemPrompt, options.prompt, options.openRouterMaxTokens, attemptTimeout, temperature),
+        0,
       );
       if (result) return result;
-      if (/HTTP (?:401|402|403)|unauthorized|insufficient/i.test(attempts.at(-1)?.error || "") || Date.now() >= deadline) break;
+      if (/HTTP (?:401|402|403)|unauthorized|insufficient/i.test(attempts.at(-1)?.error || "")
+        || providerTimeout(0) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
     }
     if (models.length === 0) {
       attempts.push({
@@ -541,7 +571,9 @@ export async function runStructuredAiTask<T>(options: {
         model: process.env.OPENROUTER_MODEL?.trim() || "openrouter/free",
         outcome: "skipped",
         elapsedMs: 0,
-        error: "Tidak ada model gratis OpenRouter yang tersedia saat ini.",
+        error: discoveryTimeoutMs <= AI_MIN_PROVIDER_BUDGET_MS
+          ? "Batas waktu total AI sudah habis."
+          : "Tidak ada model gratis OpenRouter yang tersedia saat ini.",
       });
     }
   }
