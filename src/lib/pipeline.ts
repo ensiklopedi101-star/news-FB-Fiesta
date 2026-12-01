@@ -17,6 +17,7 @@ import { getQueueExpiryCutoff, MAX_QUEUE_AGE_HOURS, isQueueItemExpired } from "@
 import { EDITORIAL_VOICES, pickEditorialVoice } from "@/lib/editorial-voices";
 import { curateRoundupWithManager, getContentManagerSettings } from "@/lib/content-manager";
 import type { ContentManagerDecision } from "@/lib/content-manager-core";
+import { appendBeforeHashtags } from "@/lib/caption";
 import { indonesianTranslationUrl } from "@/lib/translation-url";
 import { shortenArticleUrl } from "@/lib/shortlink";
 import {
@@ -297,7 +298,7 @@ async function writeGuardedCopy(
   strictFirstDraft: boolean,
   roundupArticles: Article[] = [],
   managerDecision: ContentManagerDecision | null = null,
-  captionFormat: "standard" | "editorial_single_post" = "standard",
+  captionFormat: "standard" | "editorial_single_post" = "editorial_single_post",
 ): Promise<{ copy: GeneratedCopy; originality: OriginalityReport; drafts: number; pillar: Pillar }> {
   const maxDrafts = originalityMaxAttempts();
   const voice = managerDecision
@@ -501,7 +502,7 @@ export async function runNewsPipeline(options?: {
       retryingHeldCopy,
       roundupArticles,
       managerDecision,
-      singleEntertainmentPost ? "editorial_single_post" : "standard",
+      "editorial_single_post",
     );
     logStage(`ai-complete provider=${copy.provider} model=${copy.model} elapsedMs=${copy.elapsedMs} drafts=${drafts} attempts=${copy.attempts.map((attempt) => `${attempt.provider}:${attempt.outcome}`).join(",")}`);
 
@@ -539,12 +540,12 @@ export async function runNewsPipeline(options?: {
       ? "\n\nIkuti PopBeez: https://www.facebook.com/portalbeez\nFollow juga Instagram: https://www.instagram.com/popbeez.hive/"
       : "";
     // Direct Graph posts keep caption links out of the post; ordered sources go
-    // into the first comment. Buffer captions retain an ordered source list.
-    const caption = directFacebook
-      ? copy.caption
-      : isRoundup
-        ? `${copy.caption}\n\n📰 Sumber:\n${sourceBlock}${followLink}`
-        : `${copy.caption}\n\n📰 ${article.sourceName}\n🔗 Sumber: ${sourceLinks[0]!.url}${followLink}`;
+    // into the first comment. Buffer captions place attribution before the final
+    // hashtag block, which remains the last editorial section.
+    const sourceFooter = isRoundup
+      ? `📰 Sumber:\n${sourceBlock}${followLink}`
+      : `📰 ${article.sourceName}\n🔗 Sumber: ${sourceLinks[0]!.url}${followLink}`;
+    const caption = directFacebook ? copy.caption : appendBeforeHashtags(copy.caption, sourceFooter);
     const firstComment = directFacebook ? `📰 Sumber:\n${sourceBlock}${followLink}` : "";
     carouselSlides = isRoundup ? copy.carouselSlides : postFormat === "carousel" ? copy.carouselSlides : null;
     // `pillar` lives in migration 0015. If that SQL has not been run yet the write

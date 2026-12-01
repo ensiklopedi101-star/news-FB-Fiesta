@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { composeCaption, composeEditorialSinglePostCaption, composeRoundupCaption, formatRoundupStories, isUntranslatedRoundupHeadline, normalizeBrand, toFacebookBold, withAudience } from "@/lib/caption";
+import { appendBeforeHashtags, composeCaption, composeEditorialSinglePostCaption, composeRoundupCaption, formatRoundupStories, isUntranslatedRoundupHeadline, normalizeBrand, toFacebookBold, withAudience } from "@/lib/caption";
 
 const paragraphs: [string, string] = [
   "WayV akhirnya buka suara soal rencana tur lintas benua mereka. Kabarnya sih udah disiapin dari tahun lalu.",
@@ -27,6 +27,7 @@ test("roundup caption titles and summaries remain paired in the supplied article
 test("roundup caption memakai judul bahasa Indonesia tebal Unicode tanpa asterik Markdown", () => {
   const caption = composeRoundupCaption({
     title: "🔥 **POPBEEZ ROUNDUP: Sakamoto Days Tamat hingga P1Harmony Puncaki Billboard &amp; Chart**",
+    context: "Empat kabar ini bergerak dari penutup karya sampai capaian tangga musik, dengan detail yang berbeda di tiap cerita.",
     titles: [
       "Manga Sakamoto Days Resmi Tamat Lewat Chapter Penutup",
       "Album Baru P1Harmony Langsung Melesat ke Puncak Billboard",
@@ -88,6 +89,7 @@ test("guard judul roundup menolak judul RSS bahasa Inggris mentah dan menerima a
 test("roundup memakai template tetap dengan judul, pasangan berurutan, CTA, dan hashtag", () => {
   const caption = composeRoundupCaption({
     title: "🔥 POPBEEZ ROUNDUP: Rekor Global Disney+ Hingga Duel Masters Lanjut!",
+    context: "Kabar pekan ini mencakup capaian layanan streaming dan kelanjutan cerita, sementara tiga berita lain membawa fokus berbeda.",
     titles: ["Berita satu", "Berita dua", "Berita tiga", "Berita empat"],
     summaries: ["Ringkasan satu yang menjelaskan peristiwa dengan detail terverifikasi.", "Ringkasan dua yang menambahkan konteks penting bagi pembaca.", "Ringkasan tiga yang tetap ringan dan jelas.", "Ringkasan empat yang tidak mengulang judul."],
     take: "Empat kabar ini datang dari sisi hiburan yang berbeda, jadi lihat detail tiap pengumuman sebelum menyimpulkan arah trennya.",
@@ -99,7 +101,11 @@ test("roundup memakai template tetap dengan judul, pasangan berurutan, CTA, dan 
   assert.doesNotMatch(caption, /Beezers, ada 4 kabar panas/);
   assert.ok(caption.indexOf("Ringkasan satu") < caption.indexOf(`2. ${toFacebookBold("Berita dua")}`));
   assert.ok(caption.includes("💬 Beezers, dari 4 kabar ini, mana yang paling bikin kamu antusias?"));
-  assert.ok(caption.endsWith("#PopBeezRoundup #Topik1 #Topik2 #Topik3 #Topik4 #Update"));
+  assert.ok(caption.endsWith("#PopBeezRoundup #Topik1 #Topik2"));
+  assert.equal((caption.match(/#[\p{L}\p{N}_]+/gu) ?? []).length, 3);
+  assert.ok(caption.indexOf("Kabar pekan ini mencakup") > caption.indexOf("🔥"));
+  assert.ok(caption.indexOf("Kabar pekan ini mencakup") < caption.indexOf(`1. ${toFacebookBold("Berita satu")}`));
+  assert.ok(caption.indexOf("Empat kabar ini datang") > caption.indexOf(`4. ${toFacebookBold("Berita empat")}`));
   assert.equal(caption.includes("*"), false);
   assert.equal(caption.includes("Sudut pandang"), false);
 });
@@ -119,7 +125,7 @@ test("caption tidak memakai label sudut pandang", () => {
   assert.match(blocks[3]!, /^Beezers,/);
 });
 
-test("single-image slot caption follows hook, context, key information, insight, CTA, and keeps hashtags capped at three", () => {
+test("single-story caption follows hook, context, key information, insight, CTA, and caps hashtags at three", () => {
   const caption = composeEditorialSinglePostCaption({
     hook: "HOOK: Drama baru ini memilih membuka konfliknya lewat keputusan tokoh utama.",
     context: "KONTEKS: Ceritanya berangkat dari persaingan dua keluarga yang sudah berlangsung bertahun-tahun.",
@@ -139,6 +145,21 @@ test("single-image slot caption follows hook, context, key information, insight,
   assert.equal(blocks[5], "#PopBeez #DramaBaru #KDrama");
   assert.equal(caption.includes("*"), false);
   assert.equal(caption.includes("http"), false);
+});
+
+test("sumber dan tautan tambahan tetap berada sebelum blok hashtag editorial", () => {
+  const caption = composeEditorialSinglePostCaption({
+    hook: "Pengumuman ini mengubah jadwal proyek yang sudah lama dinanti.",
+    context: "Informasi sebelumnya menempatkan proyek tersebut pada tahap persiapan.",
+    keyInformation: "Pihak produksi mengonfirmasi jadwal baru mulai berlaku pada bulan depan.",
+    editorialInsight: "Perubahan waktu ini membuat rincian tahap berikutnya lebih penting untuk diikuti.",
+    cta: "Beezers, detail mana yang paling ingin kamu ketahui?",
+    hashtags: ["#PopBeez", "#ProyekBaru"],
+  });
+  const publishedCaption = appendBeforeHashtags(caption, "📰 Sumber: Contoh\n🔗 Sumber: https://example.com");
+  assert.ok(publishedCaption.indexOf("📰 Sumber") > publishedCaption.indexOf("Beezers,"));
+  assert.ok(publishedCaption.indexOf("📰 Sumber") < publishedCaption.indexOf("#PopBeez"));
+  assert.ok(publishedCaption.endsWith("#PopBeez #ProyekBaru"));
 });
 
 test("pertanyaan otomatis disapa Beezers kalau model lupa", () => {
