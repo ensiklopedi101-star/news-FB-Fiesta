@@ -221,7 +221,7 @@ type DashboardData = {
   popbeezEditorialSchemaReady: boolean;
   schedule: { maxPerDay: number; maxPerHour: number; minimumGapMinutes: number; harvestEveryHours: number; maxArticlesPerHarvest: number };
   pillars?: { list: Array<{ id: string; label: string; summary: string; share: string }> };
-  publishSchedule: { enabled: boolean; active: boolean; graceMinutes: number; slots: string[]; activeSlot: string | null; nextSlot: string | null; minutesUntilNextSlot: number | null };
+  publishSchedule: { enabled: boolean; active: boolean; graceMinutes: number; slots: string[]; singleImageSlots: string[]; activeSlot: string | null; nextSlot: string | null; minutesUntilNextSlot: number | null };
   originality: { schemaReady: boolean; threshold: number; scored: number; average: number; safe: number; watch: number; risky: number; held: number };
   reels: {
     schemaReady: boolean;
@@ -334,7 +334,7 @@ const TAB_HINTS: Record<DashboardTab, string> = {
   overview: "Statistik, kesiapan layanan, kuota harian, dan jadwal slot tayang.",
   contentManager: "Atur strategi PopBeez, pantau Facebook Insights dan klik shortlink secara terpisah, simulasi kurasi editorial, dan jejak keputusan agent.",
   diagnostics: "Pantau error sistem, detak cron & panen RSS otomatis, kegagalan feed/AI/publikasi, dan ekspor laporan diagnostik.",
-  queue: "Artikel yang masih menunggu dikirim. Maksimal 4 post/hari (pagi · siang · sore · malam) dengan pilar yang bergantian.",
+  queue: "Artikel yang masih menunggu dikirim. Maksimal 6 post/hari: 4 Roundup foto dan 2 post single-image pada slot 10.00 serta 18.00 WITA.",
   published: "Post yang sudah keluar dari antrean: terbit, menunggu slot Buffer, atau gagal.",
   feeds: "Sumber RSS untuk halaman Berita dan Hiburan.",
   manual: "Kurasi Rating Drama Top 5 dengan fakta, sumber, dan pratinjau carousel sebelum terbit.",
@@ -1215,20 +1215,26 @@ export default function Dashboard() {
       <section className="panel readiness-panel">
         <div className="panel-heading"><div><p className="eyebrow">PEMERIKSAAN LAYANAN</p><h2>Apa yang sudah siap?</h2></div><span className="muted">Refresh otomatis tiap menit</span></div>
         <div className="check-grid">{Object.entries(integrationLabels).map(([key, label]) => <div className="check-item" key={key}><span className={checks[key] ? "check-dot good" : "check-dot"} />{label}<strong>{checks[key] ? "Siap" : "Belum"}</strong></div>)}</div>
-        <p className="muted small-note">Panen terjadwal tiap {data?.schedule.harvestEveryHours ?? 4} jam (maks. {data?.schedule.maxArticlesPerHarvest ?? 50} berita, dan otomatis dipicu oleh <code>/api/cron</code> bila RSS kedaluwarsa). Publisher otomatis: maks. <b>{data?.schedule.maxPerDay ?? 4} post/hari</b> (pagi · siang · sore · malam), {data?.schedule.maxPerHour ?? 1} post/jam, jeda minimum {data?.schedule.minimumGapMinutes ?? 210} menit. Ini ritme editorial yang sedang diuji, bukan jaminan distribusi Meta. Review manual tidak dibatasi. Jumlah kiriman Buffer hari ini: {data?.stats.bufferQueuedToday ?? 0}.</p>
+        <p className="muted small-note">Panen terjadwal tiap {data?.schedule.harvestEveryHours ?? 4} jam (maks. {data?.schedule.maxArticlesPerHarvest ?? 50} berita, dan otomatis dipicu oleh <code>/api/cron</code> bila RSS kedaluwarsa). Publisher otomatis: maks. <b>{data?.schedule.maxPerDay ?? 6} post/hari</b>, {data?.schedule.maxPerHour ?? 1} post/jam, jeda minimum {data?.schedule.minimumGapMinutes ?? 90} menit. Slot 10.00 dan 18.00 WITA khusus satu post Hiburan dengan satu foto; empat slot lama tetap Roundup empat foto. Ini ritme editorial yang sedang diuji, bukan jaminan distribusi Meta. Review manual tidak dibatasi. Jumlah kiriman Buffer hari ini: {data?.stats.bufferQueuedToday ?? 0}.</p>
         <div className="slot-row">
           <div className="slot-head">
             <strong>{publishSchedule?.enabled ? (publishSchedule.active ? `Jendela aktif: slot ${publishSchedule.activeSlot} WITA` : "Di luar jadwal tayang") : "Jadwal slot dimatikan"}</strong>
             <span>{publishSchedule?.enabled && publishSchedule.nextSlot ? `Slot berikutnya ${publishSchedule.nextSlot} WITA · ${publishSchedule.minutesUntilNextSlot} menit lagi` : "Publisher otomatis boleh jalan kapan saja"}</span>
           </div>
-          {(publishSchedule?.slots.length ?? 0) > 0 && <div className="slot-chips">{publishSchedule?.slots.map((slot) => <span key={slot} className={slot === publishSchedule.activeSlot ? "slot-chip active" : "slot-chip"}>{slot}</span>)}</div>}
+          {(publishSchedule?.slots.length ?? 0) > 0 && <div className="slot-chips">{publishSchedule?.slots.map((slot) => {
+            const singleImage = publishSchedule?.singleImageSlots.includes(slot) ?? false;
+            const active = slot === publishSchedule?.activeSlot;
+            return <span key={slot} className={`slot-chip${active ? " active" : ""}${singleImage ? " single" : ""}`}>
+              {slot} · {singleImage ? "Single · 1 foto" : "Roundup · 4 foto"}
+            </span>;
+          })}</div>}
           <small className="muted small-note">Jam dalam WITA (UTC+8, tanpa DST). Publisher otomatis hanya mengirim dalam {publishSchedule?.graceMinutes ?? 14} menit setelah jam slot, meski cron berjalan setiap 15 menit. Tombol “Terbitkan” manual dan review manual melewati jadwal ini.</small>
         </div>
         {feedPages.size > 0 && [...feedPages].some((key) => key === "news" || key === "entertainment") && (
           <p className="muted small-note">Halaman tujuan aktif: {[...feedPages].map((key) => key === "news" ? "Berita" : "Hiburan").join(" · ")}</p>
         )}
         {feedPages.has("entertainment") && (
-          <p className="muted small-note">Feed Hiburan hanya terbit sebagai carousel tepat 4 gambar yang layak. Jika belum ada 4, publisher menunggu; halaman Berita memakai alur post single terpisah.</p>
+          <p className="muted small-note">Slot Hiburan 10.00 dan 18.00 memilih satu artikel antrean dengan satu foto, memakai jalur foto RSS yang sama seperti Roundup saat ini; pemilihan URL bukan pemeriksaan lisensi. Empat slot lama tetap menunggu hingga tersedia tepat 4 artikel bergambar. Halaman Berita tetap memakai alur single terpisah.</p>
         )}
         {data?.pillars?.list && (
           <div className="pillar-block">

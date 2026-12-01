@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 import { articles, type Article } from "@/lib/schema";
 import { publishPolicy } from "@/lib/schedule";
 import { classifyPillar, type Pillar } from "@/lib/pillars";
-import { POPBEEZ_ROUNDUP_MIN, roundupSlideUrls, selectedRoundupImage, selectRoundup } from "@/lib/roundup";
+import { POPBEEZ_ROUNDUP_MIN, roundupSlideUrls, selectedRoundupImage, selectRoundup, selectSingleImageStory, singleStoryImageUrls } from "@/lib/roundup";
 import { witaDayNumber } from "@/lib/publish-slots";
 import { MANUAL_REVIEW_SOURCE_NAMES } from "@/lib/manual-review";
 import { AiGenerationError, writeNewsCopy, type GeneratedCopy } from "@/lib/ai";
@@ -44,7 +44,7 @@ function isMissingColumnError(error: unknown, column: string): boolean {
 }
 
 
-async function claimNextArticles(): Promise<{
+async function claimNextArticles(options: { singleEntertainmentPost?: boolean } = {}): Promise<{
   articles: Article[];
   managerDecision: ContentManagerDecision | null;
 }> {
@@ -62,15 +62,32 @@ async function claimNextArticles(): Promise<{
   const configuredPages = (["news", "entertainment"] as const)
     .filter((pageKey) => publishingConfigurationGaps(pageKey).length === 0);
   if (!configuredPages.length) return { articles: [], managerDecision: null };
-  const configuredPageFilter = or(...configuredPages.map((pageKey) => eq(articles.pageKey, pageKey)));
+  const configuredPageFilter = options.singleEntertainmentPost
+    ? configuredPages.includes("entertainment") ? eq(articles.pageKey, "entertainment") : undefined
+    : or(...configuredPages.map((pageKey) => eq(articles.pageKey, pageKey)));
   if (!configuredPageFilter) return { articles: [], managerDecision: null };
   const staleBefore = new Date(Date.now() - LOCK_STALE_MS);
 
-  // PopBeez (entertainment) is curated & ordered by the Smart Content Manager Agent
-  // (falling back deterministically to selectRoundup if AI curation is unavailable).
+  // The four Roundup slots use Smart Content Manager curation; single-image slots
+  // instead select one image-ready Entertainment article without borrowing News.
   let selectedIds: string[] = [];
   let managerDecision: ContentManagerDecision | null = null;
-  if (configuredPages.includes("entertainment")) {
+  if (options.singleEntertainmentPost) {
+    if (configuredPages.includes("entertainment")) {
+      const rows = await db.select({
+        id: articles.id,
+        imageUrl: articles.imageUrl,
+        imageUrls: articles.imageUrls,
+        manualImageUrls: articles.manualImageUrls,
+      })
+        .from(articles)
+        .where(and(eq(articles.status, "queued"), eq(articles.pageKey, "entertainment")))
+        .orderBy(asc(articles.priorityAt), asc(articles.attempts), asc(sql`coalesce(${articles.sourcePublishedAt}, ${articles.createdAt})`))
+        .limit(50);
+      const single = selectSingleImageStory(rows);
+      if (single) selectedIds = [single.id];
+    }
+  } else if (configuredPages.includes("entertainment")) {
     const rows = await db.select({
       id: articles.id,
       title: articles.title,
@@ -103,7 +120,7 @@ async function claimNextArticles(): Promise<{
     // Three queued stories are held for the minimum four-card treatment. Keep
     // other configured Pages moving rather than blocking their queue as well.
   }
-  if (!selectedIds.length && configuredPages.includes("news")) {
+  if (!options.singleEntertainmentPost && !selectedIds.length && configuredPages.includes("news")) {
     const [news] = await db.select({ id: articles.id })
       .from(articles)
       .where(and(eq(articles.status, "queued"), eq(articles.pageKey, "news")))
@@ -178,7 +195,7 @@ async function getPublishingPause(): Promise<{ detail: string; nextAllowedAt: st
   const dayStart = witaDayStart(new Date(now));
   const cutoff = new Date(now - policy.maxPerHour * 60 * 60 * 1000);
   const db = getDb();
-  const [facebookPublished, bufferQueued] = await Promise.all([
+  const [facebookPublished, queuedOrPending] = await Promise.all([
     db.select({ occurredAt: articles.publishedAt, postKey: sql<string>`coalesce(${articles.facebookPostId}, ${articles.id}::text)` })
       .from(articles)
       .where(and(eq(articles.status, "published"), gt(articles.publishedAt, cutoff), notInArray(articles.sourceName, [...MANUAL_REVIEW_SOURCE_NAMES])))
@@ -186,12 +203,17 @@ async function getPublishingPause(): Promise<{ detail: string; nextAllowedAt: st
       .limit(100),
     db.select({ occurredAt: articles.updatedAt, postKey: sql<string>`coalesce(${articles.facebookPostId}, ${articles.id}::text)` })
       .from(articles)
-      .where(and(eq(articles.status, "ready"), like(articles.facebookPostId, "buffer:%"), gt(articles.updatedAt, cutoff), notInArray(articles.sourceName, [...MANUAL_REVIEW_SOURCE_NAMES])))
+      .where(and(
+        eq(articles.status, "ready"),
+        or(like(articles.facebookPostId, "buffer:%"), like(articles.facebookPostId, "facebook:pending:%")),
+        gt(articles.updatedAt, cutoff),
+        notInArray(articles.sourceName, [...MANUAL_REVIEW_SOURCE_NAMES]),
+      ))
       .orderBy(desc(articles.updatedAt))
       .limit(100),
   ]);
   const uniquePosts = new Map<string, Date>();
-  for (const item of [...facebookPublished, ...bufferQueued]) {
+  for (const item of [...facebookPublished, ...queuedOrPending]) {
     if (!(item.occurredAt instanceof Date)) continue;
     const previous = uniquePosts.get(item.postKey);
     if (!previous || item.occurredAt > previous) uniquePosts.set(item.postKey, item.occurredAt);
@@ -200,12 +222,16 @@ async function getPublishingPause(): Promise<{ detail: string; nextAllowedAt: st
     .sort((a, b) => b.getTime() - a.getTime())
     .slice(0, policy.maxPerHour);
 
-  // Daily ceiling: four posts per WITA day by default, matching the four configured slots.
+  // Daily ceiling: six posts per WITA day by default, matching the six configured slots.
   const todayRows = await getDb()
     .select({ value: sql<number>`count(distinct coalesce(${articles.facebookPostId}, ${articles.id}::text))` })
     .from(articles)
     .where(and(
-      or(eq(articles.status, "published"), like(articles.facebookPostId, "buffer:%")),
+      or(
+        eq(articles.status, "published"),
+        like(articles.facebookPostId, "buffer:%"),
+        like(articles.facebookPostId, "facebook:pending:%"),
+      ),
       gt(sql`coalesce(${articles.publishedAt}, ${articles.updatedAt})`, dayStart),
       notInArray(articles.sourceName, [...MANUAL_REVIEW_SOURCE_NAMES]),
     ))
@@ -271,6 +297,7 @@ async function writeGuardedCopy(
   strictFirstDraft: boolean,
   roundupArticles: Article[] = [],
   managerDecision: ContentManagerDecision | null = null,
+  captionFormat: "standard" | "editorial_single_post" = "standard",
 ): Promise<{ copy: GeneratedCopy; originality: OriginalityReport; drafts: number; pillar: Pillar }> {
   const maxDrafts = originalityMaxAttempts();
   const voice = managerDecision
@@ -286,7 +313,7 @@ async function writeGuardedCopy(
   const score = (copy: GeneratedCopy) => scoreOriginality({
     caption: copy.caption,
     take: copy.take,
-    question: copy.question,
+    question: copy.cta ?? copy.question,
     // Roundup headlines are localized for readers; compare the caption with source
     // bodies after stripping source headlines to avoid counting attribution as copying.
     sourceText: (roundupArticles.length ? roundupArticles : [article])
@@ -308,6 +335,7 @@ async function writeGuardedCopy(
     pillar,
     managerBrief,
     seoKeywords,
+    captionFormat,
     ...(roundupArticles.length > 1 ? { roundupArticles: roundupArticles.map((story) => ({ title: story.originalTitle, sourceName: story.sourceName, category: story.category, rawText: story.rawText })) } : {}),
   });
   let originality = score(copy);
@@ -326,6 +354,7 @@ async function writeGuardedCopy(
         pillar,
         managerBrief,
         seoKeywords,
+        captionFormat,
         feedback: [
           ...originality.reasons,
           ...(originality.matchedPhrase && !originality.signals.noVerbatim
@@ -379,13 +408,36 @@ async function recordOriginality(
 
 export async function runNewsPipeline(options?: {
   deferBackgroundTask?: (task: () => Promise<void>) => void;
+  scheduledMode?: "standard" | "entertainment_single";
 }): Promise<RunResult> {
   const db = getDb();
+  const singleEntertainmentPost = options?.scheduledMode === "entertainment_single";
   const pause = await getPublishingPause();
   if (pause) return { result: "rate-limited", detail: `${pause.detail} Berikutnya bisa mencoba setelah ${pause.nextAllowedAt}.` };
-  const { articles: claimedArticles, managerDecision } = await claimNextArticles();
+  const { articles: claimedArticles, managerDecision } = await claimNextArticles({ singleEntertainmentPost });
   const article = claimedArticles[0];
   if (!article) {
+    if (singleEntertainmentPost) {
+      const queued = await db.select({
+        imageUrl: articles.imageUrl,
+        imageUrls: articles.imageUrls,
+        manualImageUrls: articles.manualImageUrls,
+      })
+        .from(articles)
+        .where(and(eq(articles.status, "queued"), eq(articles.pageKey, "entertainment")))
+        .limit(50);
+      const channelGaps = publishingConfigurationGaps("entertainment");
+      if (queued.length > 0 && channelGaps.length > 0) {
+        return { result: "failed", detail: `Slot single PopBeez dilewati: ${channelGaps.join(", ")} belum diatur.` };
+      }
+      const imageReady = queued.filter((row) => selectedRoundupImage(row)).length;
+      return {
+        result: "idle",
+        detail: queued.length
+          ? `Slot single PopBeez menunggu satu berita Hiburan bergambar: ${imageReady}/${queued.length} kandidat antrean memiliki satu foto yang layak.`
+          : "Slot single PopBeez dilewati: tidak ada berita Hiburan di antrean.",
+      };
+    }
     const [blocked] = await db.select({ pageKey: articles.pageKey })
       .from(articles)
       .where(eq(articles.status, "queued"))
@@ -443,7 +495,14 @@ export async function runNewsPipeline(options?: {
     // A retried article that was previously held by the originality guard gets the
     // stricter brief, so the rewrite is less likely to fail the same way again.
     const retryingHeldCopy = Boolean(article.errorMessage?.startsWith("Ditahan oleh penjaga orisinalitas"));
-    const { copy, originality, drafts, pillar } = await writeGuardedCopy(article, logStage, retryingHeldCopy, roundupArticles, managerDecision);
+    const { copy, originality, drafts, pillar } = await writeGuardedCopy(
+      article,
+      logStage,
+      retryingHeldCopy,
+      roundupArticles,
+      managerDecision,
+      singleEntertainmentPost ? "editorial_single_post" : "standard",
+    );
     logStage(`ai-complete provider=${copy.provider} model=${copy.model} elapsedMs=${copy.elapsedMs} drafts=${drafts} attempts=${copy.attempts.map((attempt) => `${attempt.provider}:${attempt.outcome}`).join(",")}`);
 
     if (isQueueItemExpired(article.sourcePublishedAt ?? article.createdAt)) {
@@ -554,7 +613,9 @@ export async function runNewsPipeline(options?: {
       ? roundupSlideUrls(appUrl, article.id, articleIds, copy.roundupTitles ?? [])
       : postFormat === "carousel"
         ? Array.from({ length: 4 }, (_, index) => `${appUrl}/api/og/${article.id}?slide=${index + 1}`)
-        : [`${appUrl}/api/og/${article.id}`];
+        : singleEntertainmentPost
+          ? singleStoryImageUrls(appUrl, article.id)
+          : [`${appUrl}/api/og/${article.id}`];
     logStage(`publish-start provider=${directFacebook ? "facebook" : "buffer"} format=${postFormat} assets=${imageUrls.length}`);
     const result = await publishPost({
       pageKey: article.pageKey,

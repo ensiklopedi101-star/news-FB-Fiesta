@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_SLOTS_WITA,
+  ROUNDUP_SLOTS_WITA,
+  SINGLE_IMAGE_SLOTS_WITA,
   formatMinutes,
+  isSingleImageSlot,
   loadSlotConfig,
   slotStateAt,
   timeToMinutes,
@@ -21,16 +24,27 @@ function witaInstant(clock: string, dayOffset = 0): Date {
 
 const config: SlotConfig = { slots: [405, 465, 525], graceMinutes: 14, disabled: false }; // 06:45, 07:45, 08:45
 
-test("default schedule has four requested WITA slots with at least 210 minutes between them", () => {
-  assert.equal(DEFAULT_SLOTS_WITA.length, 4);
+test("default schedule has six WITA slots and keeps 90 minutes between the closest ones", () => {
+  assert.equal(DEFAULT_SLOTS_WITA.length, 6);
   const minutes = DEFAULT_SLOTS_WITA.map(timeToMinutes);
   assert.ok(minutes.every((value) => value !== null));
   assert.deepEqual(minutes, [...minutes].sort((a, b) => a! - b!));
   for (let index = 1; index < minutes.length; index += 1) {
-    assert.ok(minutes[index]! - minutes[index - 1]! >= 210, "jarak slot harus minimal 210 menit");
+    assert.ok(minutes[index]! - minutes[index - 1]! >= 90, "jarak slot harus minimal 90 menit");
   }
-  // WITA = UTC+8: 08:30, 12:00, 15:30, 20:30 = 07:30, 11:00, 14:30, 19:30 WIB.
-  assert.deepEqual(DEFAULT_SLOTS_WITA, ["08:30", "12:00", "15:30", "20:30"]);
+  assert.deepEqual(ROUNDUP_SLOTS_WITA, ["08:30", "12:00", "15:30", "20:30"]);
+  assert.deepEqual(SINGLE_IMAGE_SLOTS_WITA, ["10:00", "18:00"]);
+  assert.deepEqual(DEFAULT_SLOTS_WITA, ["08:30", "10:00", "12:00", "15:30", "18:00", "20:30"]);
+});
+
+test("only the added 10:00 and 18:00 slots are classified as single-image posts", () => {
+  assert.equal(isSingleImageSlot("10:00"), true);
+  assert.equal(isSingleImageSlot("18:00"), true);
+  assert.equal(isSingleImageSlot("08:30"), false);
+  assert.equal(isSingleImageSlot("12:00"), false);
+  assert.equal(isSingleImageSlot(null), false);
+  assert.deepEqual(slotStateAt(witaInstant("10:00"), loadSlotConfig({})).singleImageSlots, ["10:00", "18:00"]);
+  assert.equal(slotStateAt(witaInstant("10:00"), loadSlotConfig({})).activeSlot, "10:00");
 });
 
 test("WITA is UTC+8 without daylight saving", () => {

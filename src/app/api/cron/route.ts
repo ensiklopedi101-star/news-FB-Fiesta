@@ -4,7 +4,7 @@ import { isAuthorized } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { publisherState } from "@/lib/schema";
 import { runNewsPipeline } from "@/lib/pipeline";
-import { slotStateAt } from "@/lib/publish-slots";
+import { isSingleImageSlot, slotStateAt } from "@/lib/publish-slots";
 import { maybeAutoHarvestBeforePublish } from "@/lib/harvest";
 import { recordAutomationEvent } from "@/lib/automation-log";
 import { getFacebookInsightsReadiness, syncFacebookPostInsights } from "@/lib/facebook-insights";
@@ -158,6 +158,7 @@ async function handleCron(request: NextRequest) {
     }
 
     const result = await runNewsPipeline({
+      scheduledMode: !forced && isSingleImageSlot(schedule.activeSlot) ? "entertainment_single" : "standard",
       deferBackgroundTask: forced ? undefined : (task) => after(task),
     });
 

@@ -6,6 +6,7 @@ import { fetchRecentStoriesWithMeta } from "@/lib/feeds";
 import { PUBLISH_POLICY } from "@/lib/schedule";
 import { storeArticleImageInBlob } from "@/lib/blob-image";
 import { isVercelBlobImageUrl } from "@/lib/og-image";
+import { selectHarvestImageUrls } from "@/lib/harvest-image-selection";
 import { isKnownAggregatorBrandImage } from "@/lib/safe-url";
 import { choosePostFormat } from "@/lib/queue-policy";
 import { selectedRoundupImage } from "@/lib/roundup";
@@ -85,7 +86,7 @@ export async function harvestLatestStories(options?: { budgetMs?: number }): Pro
   const queuedCandidates = await db.select({ id: articles.id, urlHash: articles.urlHash, imageUrl: articles.imageUrl, imageUrls: articles.imageUrls, manualImageUrls: articles.manualImageUrls })
     .from(articles)
     .where(and(inArray(articles.urlHash, candidates.map((story) => story.urlHash)), eq(articles.status, "queued")));
-  const imageTargets = new Map<string, { id: string; story: (typeof candidates)[number]; imageUrls: string[] }>();
+  const imageTargets = new Map<string, { id: string; story: (typeof candidates)[number]; imageUrls: string[]; hasManualImages: boolean }>();
   for (const row of queuedCandidates) {
     const story = storiesByHash.get(row.urlHash);
     const freshImages = [...new Set([story?.imageUrl, ...(story?.imageUrls ?? [])]
@@ -93,17 +94,19 @@ export async function harvestLatestStories(options?: { budgetMs?: number }): Pro
     const existingImages = [row.imageUrl, ...(row.imageUrls ?? [])]
       .filter((url): url is string => Boolean(url) && !isKnownAggregatorBrandImage(url));
     const manualImages = (row.manualImageUrls ?? []).filter((url): url is string => Boolean(url) && !isKnownAggregatorBrandImage(url));
-    const imageUrls = [...new Set(manualImages.length ? manualImages : freshImages.length ? freshImages : existingImages)].slice(0, manualImages.length ? 2 : 3);
+    const imageUrls = selectHarvestImageUrls({ manualImages, freshImages, existingImages });
     if (!story || imageUrls.length === 0) continue;
     try {
       await db.update(articles)
-        .set({ imageUrl: manualImages[0] ?? (story.imageUrl && !isKnownAggregatorBrandImage(story.imageUrl) ? story.imageUrl : imageUrls[0]!), imageUrls, ...(manualImages.length ? { manualImageUrls: imageUrls } : {}), updatedAt: new Date() })
+        .set({ imageUrl: imageUrls[0]!, imageUrls, ...(manualImages.length ? { manualImageUrls: imageUrls } : {}), updatedAt: new Date() })
         .where(and(eq(articles.id, row.id), eq(articles.status, "queued")));
     } catch {
       console.error(`[harvest] Article image gallery could not be saved to Neon for article ${row.id}.`);
       continue;
     }
-    if (imageUrls.some((url) => !isVercelBlobImageUrl(url))) imageTargets.set(row.id, { id: row.id, story, imageUrls });
+    if (imageUrls.some((url) => !isVercelBlobImageUrl(url))) {
+      imageTargets.set(row.id, { id: row.id, story, imageUrls, hasManualImages: manualImages.length > 0 });
+    }
   }
 
   let imageBlobStored = 0;
@@ -113,7 +116,7 @@ export async function harvestLatestStories(options?: { budgetMs?: number }): Pro
     const targets = [...imageTargets.values()];
     for (let offset = 0; offset < targets.length; offset += 5) {
       if (Date.now() >= blobDeadline) break;
-      await Promise.all(targets.slice(offset, offset + 5).map(async ({ id, story, imageUrls }) => {
+      await Promise.all(targets.slice(offset, offset + 5).map(async ({ id, story, imageUrls, hasManualImages }) => {
         if (Date.now() >= blobDeadline) return;
         const storedImages = await Promise.all(imageUrls.map(async (url, index) => {
           if (isVercelBlobImageUrl(url) || Date.now() >= blobDeadline) return { url, uploaded: false };
@@ -123,7 +126,7 @@ export async function harvestLatestStories(options?: { budgetMs?: number }): Pro
         const storedUrls = storedImages.map((image) => image.url);
         try {
           const linked = await db.update(articles)
-            .set({ imageUrl: storedUrls[0] ?? null, imageUrls: storedUrls, updatedAt: new Date() })
+            .set({ imageUrl: storedUrls[0] ?? null, imageUrls: storedUrls, ...(hasManualImages ? { manualImageUrls: storedUrls } : {}), updatedAt: new Date() })
             .where(and(eq(articles.id, id), eq(articles.status, "queued")))
             .returning({ id: articles.id });
           if (linked.length) imageBlobStored += storedImages.filter((image) => image.uploaded).length;
