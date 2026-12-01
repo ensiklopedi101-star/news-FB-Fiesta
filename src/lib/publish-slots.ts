@@ -3,23 +3,32 @@
  * UTC+8, no DST). The cron endpoint is still called every 15 minutes; it only
  * publishes when the current WITA time falls inside a slot window.
  *
- * Four slots by default (pagi/siang/sore/malam), with a 210-minute minimum gap
- * so the 08:30, 12:00, and 15:30 slots are all valid.
+ * The six default slots keep the four-photo Roundup times and add one-photo
+ * PopBeez single-story posts at 10:00 and 18:00.
  */
 export const WITA_OFFSET_MINUTES = 8 * 60;
 export const MINUTES_PER_DAY = 24 * 60;
 export const DEFAULT_SLOT_GRACE_MINUTES = 14;
 
-/**
- * Pagi, siang, sore, malam — four slots in WITA (UTC+8), i.e.
- * 07:30, 11:00, 14:30 and 19:30 WIB.
- */
+/** Extra single-image Hiburan posts; all other default slots remain Roundup. */
+export const SINGLE_IMAGE_SLOTS_WITA = ["10:00", "18:00"] as const;
+
+/** The four existing Roundup times are retained without moving them. */
+export const ROUNDUP_SLOTS_WITA = ["08:30", "12:00", "15:30", "20:30"] as const;
+
+/** Six WITA slots: four Roundups plus one-image single stories at 10:00 and 18:00. */
 export const DEFAULT_SLOTS_WITA = [
   "08:30",
+  "10:00",
   "12:00",
   "15:30",
+  "18:00",
   "20:30",
 ] as const;
+
+export function isSingleImageSlot(slot: string | null | undefined): boolean {
+  return Boolean(slot && (SINGLE_IMAGE_SLOTS_WITA as readonly string[]).includes(slot));
+}
 
 /** Parses `HH:MM` (or `H.MM`) into minutes after midnight; returns null when invalid. */
 export function timeToMinutes(value: string): number | null {
@@ -50,7 +59,7 @@ export type SlotConfig = {
 
 /**
  * `PUBLISH_SLOTS_WITA` accepts a comma separated list (`"08:00, 12:30"`) or
- * `off`. Empty means the built-in four-slot schedule.
+ * `off`. Empty means the built-in six-slot schedule.
  * `PUBLISH_SLOT_GRACE_MINUTES` defaults to 14 minutes, matching the 15-minute cron.
  */
 export function loadSlotConfig(env: Record<string, string | undefined> = process.env): SlotConfig {
@@ -101,6 +110,8 @@ export type SlotState = {
   active: boolean;
   graceMinutes: number;
   slots: string[];
+  /** Scheduled slots that publish one-image Hiburan singles rather than Roundups. */
+  singleImageSlots: string[];
   activeSlot: string | null;
   nextSlot: string | null;
   /** Minutes until `nextSlot` starts; null when the schedule is disabled. */
@@ -114,6 +125,7 @@ export function slotStateAt(date: Date, config: SlotConfig = loadSlotConfig()): 
       active: true,
       graceMinutes: config.graceMinutes,
       slots: [],
+      singleImageSlots: [],
       activeSlot: null,
       nextSlot: null,
       minutesUntilNextSlot: null,
@@ -125,11 +137,13 @@ export function slotStateAt(date: Date, config: SlotConfig = loadSlotConfig()): 
   const upcoming = config.slots.find((slot) => slot > now);
   const nextSlotMinutes = upcoming ?? config.slots[0]! + MINUTES_PER_DAY;
 
+  const formattedSlots = config.slots.map(formatMinutes);
   return {
     enabled: true,
     active: activeSlot !== undefined,
     graceMinutes: config.graceMinutes,
-    slots: config.slots.map(formatMinutes),
+    slots: formattedSlots,
+    singleImageSlots: formattedSlots.filter(isSingleImageSlot),
     activeSlot: activeSlot === undefined ? null : formatMinutes(activeSlot),
     nextSlot: formatMinutes(nextSlotMinutes),
     minutesUntilNextSlot: nextSlotMinutes - now,

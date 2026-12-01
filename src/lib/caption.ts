@@ -164,3 +164,32 @@ export function composeCaption(input: {
     input.hashtags.join(" "),
   ].join("\n\n");
 }
+
+function removeSectionLabel(text: string, label: string): string {
+  const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replace(new RegExp(`^${escaped}\\s*[:：—-]\\s*`, "i"), "").trim();
+}
+
+/** Natural, unlabeled single-story structure for the new 10:00/18:00 slots. */
+export function composeEditorialSinglePostCaption(input: {
+  hook: string;
+  context: string;
+  keyInformation: string;
+  editorialInsight: string;
+  cta: string;
+  hashtags: string[];
+}): string {
+  const clean = (value: string, label: string) => normalizeBrand(
+    stripMarkdownBold(removeSectionLabel(value.replace(/https?:\/\/\S+/g, ""), label)),
+  );
+  const sections = [
+    clean(input.hook, "HOOK"),
+    clean(input.context, "KONTEKS"),
+    clean(input.keyInformation, "INFORMASI UTAMA"),
+    clean(input.editorialInsight, "EDITORIAL INSIGHT"),
+    withAudience(clean(input.cta, "CTA")),
+  ];
+  const hashtags = input.hashtags.map((tag) => tag.trim()).filter(Boolean).slice(0, 3);
+  if (hashtags.length) sections.push(hashtags.join(" "));
+  return sections.join("\n\n");
+}

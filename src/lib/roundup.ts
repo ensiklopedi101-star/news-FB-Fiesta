@@ -6,6 +6,13 @@ export const POPBEEZ_ROUNDUP_MAX = 4;
 
 export type RoundupCandidate = { id: string; pillar: Pillar };
 
+export type ArticleImageCandidate = {
+  id: string;
+  imageUrl: string | null;
+  imageUrls?: string[] | null;
+  manualImageUrls?: string[] | null;
+};
+
 export function selectedRoundupImage(article: {
   imageUrl: string | null;
   imageUrls?: string[] | null;
@@ -13,6 +20,11 @@ export function selectedRoundupImage(article: {
 }): string | null {
   const candidates = [article.manualImageUrls?.[0], article.imageUrl, article.imageUrls?.[0]];
   return candidates.find((url): url is string => isSafePublicImageUrl(url) && !isKnownAggregatorBrandImage(url)) ?? null;
+}
+
+/** Select one oldest-first article that has a single safe candidate image. */
+export function selectSingleImageStory<T extends ArticleImageCandidate>(candidates: readonly T[]): T | null {
+  return candidates.find((article) => selectedRoundupImage(article) !== null) ?? null;
 }
 
 /**
@@ -30,6 +42,11 @@ export function roundupSlideUrls(appUrl: string, leadId: string, articleIds: rea
     const query = new URLSearchParams({ roundupIds: orderedIds, slide: String(index + 1), roundupTitle: localizedTitles[index]! });
     return `${appUrl.replace(/\/$/, "")}/api/og/${leadId}?${query.toString()}`;
   });
+}
+
+/** One fixed image URL, explicitly opting out of any secondary-image composition. */
+export function singleStoryImageUrls(appUrl: string, articleId: string): [string] {
+  return [`${appUrl.replace(/\/$/, "")}/api/og/${articleId}?singleImage=1`];
 }
 
 export function selectRoundup<T extends RoundupCandidate>(candidates: readonly T[]): T[] | null {

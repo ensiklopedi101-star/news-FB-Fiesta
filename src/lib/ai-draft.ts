@@ -1,4 +1,4 @@
-import { composeCaption, composeRoundupCaption, isUntranslatedRoundupHeadline, normalizeBrand, stripMarkdownBold } from "@/lib/caption";
+import { composeCaption, composeEditorialSinglePostCaption, composeRoundupCaption, isUntranslatedRoundupHeadline, normalizeBrand, stripMarkdownBold } from "@/lib/caption";
 import type { EditorialVoice } from "@/lib/editorial-voices";
 
 export type ValidatedDraft = {
@@ -8,6 +8,7 @@ export type ValidatedDraft = {
   narration: string;
   voiceId: EditorialVoice["id"] | null;
   question: string;
+  cta?: string;
   carouselSlides: string[];
   roundupTitles?: string[];
   roundupSummaries?: string[];
@@ -254,6 +255,11 @@ function pickStringArray(value: unknown): string[] {
 
 type RawDraftShape = {
   title?: unknown;
+  hook?: unknown;
+  context?: unknown;
+  keyInformation?: unknown;
+  editorialInsight?: unknown;
+  cta?: unknown;
   paragraphs?: unknown;
   take?: unknown;
   narration?: unknown;
@@ -274,6 +280,7 @@ export function validateAndRepairDraft(
     roundupCount?: number;
     originalTitles?: string[];
     category?: string;
+    captionFormat?: "standard" | "editorial_single_post";
   } = {},
 ): ValidatedDraft {
   let data: RawDraftShape;
@@ -372,6 +379,61 @@ export function validateAndRepairDraft(
       carouselSlides: roundupSummaries,
       roundupTitles,
       roundupSummaries,
+    };
+  }
+
+  if (input.captionFormat === "editorial_single_post") {
+    const editorialTitle = clampAtBoundary(title, 110);
+    const cleanField = (value: unknown, field: string, minChars: number, maxChars: number) => {
+      const rawValue = typeof value === "string" ? value : "";
+      const cleaned = normalizeBrand(clampAtBoundary(
+        stripMarkdownBold(rawValue.replace(/https?:\/\/\S+/g, "")),
+        maxChars,
+      ));
+      if (cleaned.length < minChars) {
+        throw new Error(`Validasi draf AI gagal: field ${field} terlalu pendek atau kosong.`);
+      }
+      return cleaned;
+    };
+
+    const hook = cleanField(data.hook, "hook", 25, 220);
+    const context = cleanField(data.context, "context", 35, 300);
+    const keyInformation = cleanField(data.keyInformation, "keyInformation", 45, 320);
+    const editorialInsight = cleanField(data.editorialInsight, "editorialInsight", 60, 280);
+    let cta = cleanField(data.cta, "cta", 20, 140);
+    if (!cta.endsWith("?")) cta = `${cta.replace(/[.!…]+$/g, "").trim()}?`;
+
+    const topicalHashtags = uniqueHashtags(pickStringArray(data.hashtags), 6)
+      .filter((tag) => tag.toLocaleLowerCase("id-ID") !== "#popbeez")
+      .slice(0, 2);
+    if (!topicalHashtags.length) {
+      throw new Error("Validasi draf AI gagal: caption single harus memiliki setidaknya satu hashtag topik yang relevan.");
+    }
+    const hashtags = uniqueHashtags(["#PopBeez", ...topicalHashtags], 3);
+
+    const rawNarration = typeof data.narration === "string"
+      ? stripMarkdownBold(data.narration.replace(/https?:\/\/\S+/g, ""))
+      : "";
+    const fallbackNarration = `Beezers, ${hook} ${keyInformation} ${editorialInsight} ${cta}`;
+    const narration = normalizeBrand(clampAtBoundary(rawNarration.length >= 70 ? rawNarration : fallbackNarration, 880));
+    const caption = composeEditorialSinglePostCaption({
+      hook,
+      context,
+      keyInformation,
+      editorialInsight,
+      cta,
+      hashtags,
+    });
+
+    return {
+      title: normalizeBrand(editorialTitle),
+      caption,
+      take: editorialInsight,
+      narration,
+      voiceId: input.voice?.id ?? null,
+      question: cta,
+      cta,
+      carouselSlides: [keyInformation],
     };
   }
 

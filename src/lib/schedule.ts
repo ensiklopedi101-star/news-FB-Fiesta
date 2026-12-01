@@ -1,14 +1,14 @@
 /**
- * Publication cadence. Four planned Feed slots balance freshness with a measured
- * publishing rhythm; this is an editorial experiment, not a guaranteed Meta rule.
+ * Publication cadence. Six planned WITA slots balance the four-photo Roundups
+ * with two single-image Hiburan posts; this is editorial policy, not a Meta rule.
  */
 export const PUBLISH_POLICY = {
   /** Hard cap per WITA calendar day, manual reviews excluded. */
-  maxPerDay: 4,
+  maxPerDay: 6,
   /** One post per hour so a slot never fires twice. */
   maxPerHour: 1,
-  /** The closest default slots are 3.5 hours apart. */
-  minimumGapMinutes: 210,
+  /** The closest default slots (08:30 → 10:00) are 90 minutes apart. */
+  minimumGapMinutes: 90,
   harvestEveryHours: 4,
   maxArticlesPerHarvest: 50,
 } as const;

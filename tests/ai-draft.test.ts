@@ -157,6 +157,45 @@ test("validateAndRepairDraft accepts lean roundup JSON without paragraphs/slideP
   assert.ok(result.caption.includes("#PopBeezRoundup"));
 });
 
+test("editorial single-post draft uses the requested Indonesian caption structure and caps relevant hashtags", () => {
+  const result = validateAndRepairDraft(JSON.stringify({
+    title: "Aktor Nara Masuk Serial Misteri Baru",
+    hook: "Kabar casting ini membuka babak baru bagi Nara di layar kecil.",
+    context: "Serialnya mengikuti penyelidikan yang menghubungkan dua keluarga di sebuah kota pesisir.",
+    keyInformation: "Nara telah dikonfirmasi memerankan tokoh utama dalam serial delapan episode yang mulai tayang pada 12 Juni.",
+    editorialInsight: "Pilihan cerita dengan dua keluarga memberi ruang untuk membangun konflik lewat hubungan antartokoh, bukan hanya teka-teki kasus.",
+    cta: "Beezers, hubungan karakter seperti apa yang paling menarik buat kamu ikuti?",
+    narration: "Beezers, Nara akan memerankan tokoh utama dalam serial misteri delapan episode yang mulai tayang 12 Juni. Cerita ini mempertemukan dua keluarga dan membawa penyelidikan ke pusat konflik.",
+    hashtags: ["#AktorNara", "#SerialMisteri", "#PopBeez", "#HashtagSpam", "#KabarHiburan"],
+  }), { captionFormat: "editorial_single_post", category: "Drama" });
+
+  const blocks = result.caption.split("\n\n");
+  assert.equal(blocks.length, 6);
+  assert.match(blocks[0]!, /^Kabar casting/);
+  assert.match(blocks[1]!, /^Serialnya/);
+  assert.match(blocks[2]!, /^Nara telah/);
+  assert.match(blocks[3]!, /^Pilihan cerita/);
+  assert.match(blocks[4]!, /^Beezers,/);
+  assert.doesNotMatch(result.caption, /(?:HOOK|KONTEKS|INFORMASI UTAMA|EDITORIAL INSIGHT|CTA):/i);
+  assert.equal(blocks[5], "#PopBeez #AktorNara #SerialMisteri");
+  assert.equal(result.take, "Pilihan cerita dengan dua keluarga memberi ruang untuk membangun konflik lewat hubungan antartokoh, bukan hanya teka-teki kasus.");
+  assert.equal(result.question, "Beezers, hubungan karakter seperti apa yang paling menarik buat kamu ikuti?");
+  assert.deepEqual(result.carouselSlides, ["Nara telah dikonfirmasi memerankan tokoh utama dalam serial delapan episode yang mulai tayang pada 12 Juni."]);
+});
+
+test("editorial single-post draft rejects missing relevant topic hashtags", () => {
+  assert.throws(() => validateAndRepairDraft(JSON.stringify({
+    title: "Judul Berita Hiburan Baru",
+    hook: "Pembukaan menarik yang menjelaskan inti kabar secara langsung.",
+    context: "Latar berita yang cukup untuk membantu pembaca memahami pengumuman ini.",
+    keyInformation: "Informasi utama yang memuat siapa melakukan apa dengan detail konkret.",
+    editorialInsight: "Perspektif redaksi yang terhubung dengan fakta dan cukup panjang untuk memberi analisis baru.",
+    cta: "Beezers, bagian mana yang paling ingin kamu ikuti?",
+    narration: "Beezers, detail kabar ini memberi konteks mengenai cerita baru yang diumumkan dan bagaimana informasi utama itu dapat memengaruhi proyek berikutnya.",
+    hashtags: ["#PopBeez"],
+  }), { captionFormat: "editorial_single_post" }), /setidaknya satu hashtag topik yang relevan/);
+});
+
 test("validateAndRepairDraft trims one trailing extra roundup summary but rejects larger count drift", () => {
   const summaries = [
     "Grup Luma menyiapkan album mini berisi lima lagu yang dijadwalkan rilis bulan depan.",

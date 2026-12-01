@@ -1,7 +1,7 @@
 # POPBEEZ Original Editorial CMS — Audit & Incremental Change Map
 
 - **Audit date:** 2026-11-16
-- **Status:** Audit/documentation complete; pure evidence/quality core added; dashboard/workflow integration and rights-dependent behavior remain pending.
+- **Status:** Audit complete; pure evidence/quality core remains unconnected to editorial approval/publishing. A separate six-slot Hiburan schedule and single-story caption flow are now implemented; the new flow temporarily reuses existing RSS image selection by explicit user direction, without implying image rights.
 - **Branch:** `arena/3b942210-news-fb-fiesta` (base `672d1879a4eb393f39be1edaa7bc630f93630863`).
 
 This is an additive audit document. It does not replace `docs/hivecomp-api.md`, change application behavior, apply a database migration, or deploy anything. The checkout already contained substantial user work before this audit; preserve it. Do not reset, clean, or overwrite those changes.
@@ -16,6 +16,14 @@ The first implementation slice now adds a versioned evidence/asset data model an
 
 The existing Roundup is a fixed **four-photo carousel**. Keep that format and its selection/rendering path separate from the proposed six-slide Drama Ranking and Actor Trivia formats. The user confirmed no Soompi photo license exists and chose to leave the existing Roundup image behavior untouched temporarily; this is not rights clearance. Do not add a Soompi-image exception or allow unlicensed photos through new rights-aware workflows; see [Soompi rights status and Roundup handling](#soompi-rights-status-and-roundup-handling).
 
+## Subsequent schedule update
+
+The publisher now has six WITA slots: **08:30, 10:00, 12:00, 15:30, 18:00, and 20:30**. The original four slots remain four-story/four-photo Roundups. At **10:00 and 18:00**, PopBeez Hiburan selects one queued article with one eligible photo and publishes one single-image post. Its caption follows the natural, unlabeled sequence hook → context → key information → editorial insight → relevant CTA → at most three hashtags. If no eligible single-image article is available, the slot is skipped rather than borrowing from Berita or sending a carousel.
+
+The user explicitly chose to reuse the existing RSS image-selection behavior for these two slots temporarily. This is not a license, not a Soompi-specific allowlist, and not a claim that source photos are cleared. The two new posts therefore retain the same unresolved source-image rights status described above. The default daily cap is now six posts, with one post per hour and a 90-minute minimum gap so the six slots can run. Existing Vercel environment overrides for `PUBLISH_SLOTS_WITA`, `PUBLISH_MAX_PER_DAY`, or `PUBLISH_MIN_GAP_MINUTES` still take precedence and must be updated if they contain the old four-slot/4-post/210-minute values.
+
+This scheduler/caption change does not wire the separate evidence bundle or weighted quality evaluator into database persistence, dashboard review, or publish gates.
+
 ## Current architecture and working features
 
 - **Runtime/data:** Next.js 15 App Router, TypeScript/React, Drizzle ORM, Neon PostgreSQL, Vercel Blob, and Sharp-based image composition.
@@ -24,7 +32,7 @@ The existing Roundup is a fixed **four-photo carousel**. Keep that format and it
 - **Roundup:** `src/lib/roundup.ts` enforces exactly four ordered image-eligible stories. `roundupSlideUrls()` and `/api/og/[id]` keep each card, title, image, and story order aligned. `selectedRoundupImage()` prefers a manual image, then the main RSS/article image, then the first gallery image. The Soompi feed presets remain an existing input to this path. `composeRoundupCaption()` is the current updated caption contract: headline, optional editorial lead, four numbered bold headline/summary pairs, a Beezers question, and hashtags; `ai-draft.ts` uses it and tests protect it. Keep source photos and this caption format separate from the six-slide templates. The Roundup is not a six-item ranking or a single-image post.
 - **Human-reviewed formats:** manual Top Five review renders six images (cover plus five ranked entries) and has a preview-then-publish flow. It supports Film, Drama, and Music. Existing Artist/Bio modules are separate: the artist-content form uses four sourced/credited slides and a `rightsConfirmed` boolean; Artist Bio has its own fact/source flow. The Quiz is a separate five-poster-plus-brand grid, not an Actor Trivia carousel.
 - **Original visuals:** existing SVG/Sharp composition and a Gemini-assisted silhouette helper in `src/lib/quiz-silhouette.ts` are potential building blocks. The helper currently has no caller in `src`; the Quiz renderer uses poster crops. There is no general-purpose original-art workflow with asset provenance, rights metadata, or a publishing gate.
-- **Publishing/scheduling:** the ordinary publishing pipeline is cron-driven and can publish the entertainment Roundup automatically. WITA defaults are 08:30, 12:00, 15:30, and 20:30; the current policy defaults to four posts/day and a 210-minute minimum gap. Those schedule controls are not a per-draft calendar in which an editor approves and schedules a particular piece.
+- **Publishing/scheduling:** the cron-driven publisher runs six WITA slots: four existing Roundups at 08:30, 12:00, 15:30, and 20:30, plus one-image Hiburan singles at 10:00 and 18:00. Defaults are six automated posts/day, one per hour, and a 90-minute minimum gap. These schedule controls are not a per-draft calendar in which an editor approves and schedules a particular piece.
 - **Analytics:** Facebook Insights tracks only metrics returned by Meta and stores which metrics were actually available; the summary explicitly has no earnings data. Short-link counters are also present. Do not convert missing metrics into measured zeroes, views into revenue, or engagement into an official monetization decision.
 - **Operational safeguards:** manual-review, Artist Bio, artist-content, and Quiz include some preview/revision/approval or one-use state transitions. Those safeguards are not universal across the ordinary Roundup. Several existing flows correctly avoid blind retries when a publishing outcome is unknown.
 - **Existing rights language:** the README already warns that citing a source does not itself satisfy copyright or platform policy. This is consistent with adding a real permission record rather than treating a credit line or a `rightsConfirmed` checkbox as proof of license.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { composeCaption, composeRoundupCaption, formatRoundupStories, isUntranslatedRoundupHeadline, normalizeBrand, toFacebookBold, withAudience } from "@/lib/caption";
+import { composeCaption, composeEditorialSinglePostCaption, composeRoundupCaption, formatRoundupStories, isUntranslatedRoundupHeadline, normalizeBrand, toFacebookBold, withAudience } from "@/lib/caption";
 
 const paragraphs: [string, string] = [
   "WayV akhirnya buka suara soal rencana tur lintas benua mereka. Kabarnya sih udah disiapin dari tahun lalu.",
@@ -117,6 +117,28 @@ test("caption tidak memakai label sudut pandang", () => {
   assert.equal(blocks.length, 5);
   assert.match(blocks[2]!, /^Menurut PopBeez sih/);
   assert.match(blocks[3]!, /^Beezers,/);
+});
+
+test("single-image slot caption follows hook, context, key information, insight, CTA, and keeps hashtags capped at three", () => {
+  const caption = composeEditorialSinglePostCaption({
+    hook: "HOOK: Drama baru ini memilih membuka konfliknya lewat keputusan tokoh utama.",
+    context: "KONTEKS: Ceritanya berangkat dari persaingan dua keluarga yang sudah berlangsung bertahun-tahun.",
+    keyInformation: "INFORMASI UTAMA: Serial tersebut dijadwalkan tayang mulai 12 Juni dengan delapan episode.",
+    editorialInsight: "EDITORIAL INSIGHT: Fokus pada akibat pilihan tokohnya bisa memberi ruang bagi konflik yang terasa lebih personal.",
+    cta: "CTA: Beezers, detail cerita mana yang paling ingin kamu lihat dikembangkan?",
+    hashtags: ["#PopBeez", "#DramaBaru", "#KDrama", "#HashtagBerlebih"],
+  });
+  const blocks = caption.split("\n\n");
+  assert.equal(blocks.length, 6);
+  assert.match(blocks[0]!, /^Drama baru ini/);
+  assert.match(blocks[1]!, /^Cerita/);
+  assert.match(blocks[2]!, /^Serial tersebut/);
+  assert.match(blocks[3]!, /^Fokus/);
+  assert.match(blocks[4]!, /^Beezers, detail cerita/);
+  assert.doesNotMatch(caption, /(?:HOOK|KONTEKS|INFORMASI UTAMA|EDITORIAL INSIGHT|CTA):/i);
+  assert.equal(blocks[5], "#PopBeez #DramaBaru #KDrama");
+  assert.equal(caption.includes("*"), false);
+  assert.equal(caption.includes("http"), false);
 });
 
 test("pertanyaan otomatis disapa Beezers kalau model lupa", () => {

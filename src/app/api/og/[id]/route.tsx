@@ -24,6 +24,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!article) return new Response("Not found", { status: 404 });
 
   const searchParams = new URL(request.url).searchParams;
+  const singleImageOnly = searchParams.get("singleImage") === "1";
   const rawRoundupIds = searchParams.get("roundupIds");
   const roundupIds = rawRoundupIds ? rawRoundupIds.split(",") : null;
   if (roundupIds && (roundupIds.length < 4 || roundupIds.length > 5 || !roundupIds.includes(id) || roundupIds.some((storyId) => !/^[0-9a-f-]{36}$/i.test(storyId)))) {
@@ -52,7 +53,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const manualReview = roundupIds ? null : parseManualReview(cardArticle.rawText);
   const artistBio = roundupIds ? null : parseArtistBio(cardArticle.rawText);
   const requestedSlide = Number.parseInt(searchParams.get("slide") ?? "1", 10);
-  const slideTotal = roundupIds?.length ?? (manualReview ? 6 : artistBio ? artistBio.facts.length : 4);
+  const slideTotal = singleImageOnly ? 1 : roundupIds?.length ?? (manualReview ? 6 : artistBio ? artistBio.facts.length : 4);
   if (!Number.isInteger(requestedSlide) || requestedSlide < 1 || requestedSlide > slideTotal) {
     return new Response("Invalid carousel slide", { status: 400 });
   }
@@ -95,7 +96,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
         ? manualReview.items[requestedSlide - 2]?.imageUrl ?? cardArticle.imageUrl
         : artistBio
           ? artistBio.facts[requestedSlide - 1]?.imageUrl ?? cardArticle.imageUrl
-          : roundupIds
+          : roundupIds || singleImageOnly
             ? selectedRoundupImage(cardArticle)
             : cardArticle.postFormat === "carousel"
               ? imageForCarouselSlide(cardArticle.imageUrls, cardArticle.imageUrl, requestedSlide)
@@ -118,7 +119,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
       });
     }
     let photoJpegSecondary: Uint8Array | null = null;
-    if (!manualReview && !artistBio && article.postFormat === "single" && article.manualImageUrls.length === 2 && requestedImage === article.manualImageUrls[0]) {
+    if (!singleImageOnly && !manualReview && !artistBio && article.postFormat === "single" && article.manualImageUrls.length === 2 && requestedImage === article.manualImageUrls[0]) {
       photoJpegSecondary = await fetchOgImageJpeg(article.manualImageUrls[1], article.sourceUrl, fetch, (reason) => {
         console.warn(`[og-image] Secondary manual image rejected for ${article.id}: ${reason}.`);
       });
