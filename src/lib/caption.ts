@@ -16,17 +16,65 @@ export function withAudience(question: string): string {
   return `${AUDIENCE_NAME}, ${lowered}`;
 }
 
-/**
- * Final caption: paragraph, paragraph, opinion, question, hashtags — no section
- * label. "Sudut pandang PopBeez · Santai:" in front of the opinion is the loudest
- * robot tell, so the opinion just continues the same voice.
- */
-const ROUNDUP_NUMBER_EMOJIS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣"];
-const INDONESIAN_HEADLINE_MARKER = /\b(di|ke|dari|untuk|dengan|pada|dalam|oleh|saat|usai|jelang|lewat|hingga|tanpa|ini|itu|akan|sudah|telah|baru|resmi|tamat|raih|meraih|cetak|mencetak|tembus|menembus|masuk|daftar|puncaki|memuncaki|kuasai|menguasai|sapu|bersih|tayang|rilis|dirilis|umumkan|mengumumkan|ungkap|mengungkap|perdana|terbaru|tertinggi|terpopuler|terlaris|kembali|siap|bakal|jadi|menjadi|bikin|sukses|pecahkan|memecahkan|rekor|kemenangan|peringkat|posisi|puncak|babak|akhir|kesan|pertama|kedua|ketiga|lagu|pembuka|penutup|jadwal|kisah|kasus|konser|bintang|pemeran|penonton|penggemar|heboh|ramai|sorotan|alasan|fakta|kabar|tampil|gelar|menggelar|lanjut|berlanjut|hadir|curi|perhatian|melesat|bertahan|unggul|dominasi|mendominasi|raup|meraup|catat|mencatat)\b/i;
-const ENGLISH_HEADLINE_MARKER = /^watch\s*:|\bfirst\s+impressions\b|\b(reveals?|unveils?|announces?|confirms?|teases?|ends?\s+in|sweeps?\b|top\s+spots?|dominates?|most\s+buzzworthy|rankings?|ranks?\s+on|bestseller\s+list|and\s+its\b|more\s+manga|soars?\s+to|takes?\s+\d+(?:st|nd|rd|th)\s+win|win\s+for|performances?\s+by|and\s+more|premiere\s+date|opening\s+theme(?:\s+song)?|ending\s+theme(?:\s+song)?|highest\s+(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+)?ratings?|ratings?\s+yet|ahead\s+of|starring|joins?\b|new\s+(?:drama|film|movie|anime|series|season|trailer|album|single|song|poster|teaser)|shares?\s+(?:new|first|official)|drops?\s+(?:new|first|official))\b/i;
+/** Editorial context belongs in natural prose, never under a robotic section label. */
+const INDONESIAN_HEADLINE_MARKER = /\b(di|ke|dari|untuk|dengan|pada|dalam|oleh|saat|usai|jelang|lewat|hingga|tanpa|ini|itu|akan|sudah|telah|baru|resmi|tamat|raih|meraih|cetak|mencetak|tembus|menembus|masuk|daftar|puncaki|memuncaki|kuasai|menguasai|sapu|bersih|tayang|rilis|dirilis|umumkan|mengumumkan|ungkap|mengungkap|terungkap|perdana|terbaru|tertinggi|terpopuler|terlaris|kembali|siap|bakal|jadi|menjadi|bikin|sukses|pecahkan|memecahkan|rekor|kemenangan|peringkat|posisi|puncak|babak|akhir|kesan|pertama|kedua|ketiga|lagu|pembuka|penutup|jadwal|kisah|kasus|konser|bintang|bintangi|membintangi|pemeran|penonton|penggemar|heboh|ramai|sorotan|alasan|fakta|kabar|tampil|gelar|menggelar|tunda|menunda|ditunda|penundaan|akibat|lanjut|berlanjut|hadir|curi|perhatian|melesat|bertahan|unggul|dominasi|mendominasi|raup|meraup|catat|mencatat|tambah|menambah|tambahan|diadaptasi|musim|panggung|edisi|pekan|bulan|depan|aktor|aktris|tokoh|utama|peran|perankan|memerankan|siapkan|menyiapkan|tiket|ludes|habis|terjual|musik|cerita|karya|rilisan|pengumuman|tayangan|bab|dunia|tahun|minggu|hari|malam|setelah|sebelum|karena|namun|tapi|antara|bersama|kini|masih|makin|semakin|langsung|akhirnya|segera|tengah|sedang|mulai|kejutan|cuplikan|kunci|berjudul|bertajuk|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh)\b|\b(?:me|di|ber|ter|pe|se)[a-z]{3,}(?:kan|nya)\b/i;
+const ENGLISH_HEADLINE_MARKER = /^watch\s*:|\bfirst\s+impressions\b|\b(reveals?|unveils?|announces?|confirms?|teases?|ends?\s+in|sweeps?\b|top\s+spots?|dominates?|most\s+buzzworthy|rankings?|ranks?\s+on|bestseller\s+list|and\s+its\b|more\s+manga|soars?\s+to|takes?\s+\d+(?:st|nd|rd|th)\s+win|win\s+for|performances?\s+by|and\s+more|premiere\s+date|opening\s+theme(?:\s+song)?|ending\s+theme(?:\s+song)?|highest\s+(?:(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\s+)?ratings?|ratings?\s+yet|ahead\s+of|starring|joins?\b|new\s+(?:drama|film|movie|anime|series|season|trailer|album|single|song|poster|teaser)|shares?\s+(?:new|first|official)|drops?\s+(?:new|first|official)|key\s+visual|adds?|faces?|starts?|begins?|ends?|opens?|closes?|wins?|gets?|sets?|makes?|finds?|earns?|launches?|releases?|returns?|moves?|reaches?|scores?|hits?|brings?|arrives?|comes?)\b/i;
+const ENGLISH_HEADLINE_SCAFFOLD_WORDS = new Set([
+  "a", "an", "the", "and", "or", "but", "for", "of", "on", "to", "with", "from", "in", "at", "by", "after", "before", "as",
+  "is", "are", "was", "were", "be", "been", "being", "has", "have", "had", "will", "would", "could", "should", "its", "their",
+  "his", "her", "they", "he", "she", "we", "you", "this", "that", "these", "those", "another", "new", "first", "last", "more",
+  "most", "best", "highest", "latest", "takes", "take", "took", "wins", "win", "reveals", "reveal", "announces", "announce", "confirms",
+  "confirm", "teases", "tease", "returns", "return", "joins", "join", "shares", "share", "drops", "drop", "releases", "release", "gets",
+  "get", "stars", "star", "ends", "end", "sweeps", "sweep", "soars", "soar", "dominates", "dominate", "sets", "set", "says", "say",
+  "becomes", "become", "leaves", "leave", "heads", "head", "ranks", "rank",
+]);
+
+function hasEnglishHeadlineScaffold(headline: string): boolean {
+  const words = headline.toLocaleLowerCase("en").match(/[\p{L}\p{N}]+/gu) ?? [];
+  if (words.length < 4) return false;
+  const englishWordCount = words.filter((word) => ENGLISH_HEADLINE_SCAFFOLD_WORDS.has(word)).length;
+  return englishWordCount >= 2 && englishWordCount / words.length >= 0.25;
+}
+
+function removeQuotedWorkTitles(headline: string): string {
+  return headline
+    .replace(/“[^”]*”|"[^"]*"|‘[^’]*’|'[^']*'/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isLikelyEnglishHeadline(headline: string): boolean {
+  const unquoted = removeQuotedWorkTitles(headline);
+  if (ENGLISH_HEADLINE_MARKER.test(unquoted)) return true;
+  const hasIndonesianClue = INDONESIAN_HEADLINE_MARKER.test(unquoted) || /\byang\b/i.test(unquoted);
+  // Absence of a listed Indonesian word isn't enough to reject a short headline;
+  // require multiple English grammar words unless a clear English phrase matched.
+  return !hasIndonesianClue && hasEnglishHeadlineScaffold(unquoted);
+}
+
+function decodeHtmlEntities(text: string): string {
+  return text.replace(/&(?:amp|quot|apos|lt|gt|nbsp);|&#(?:x[0-9a-f]+|\d+);/gi, (entity) => {
+    const named: Record<string, string> = {
+      "&amp;": "&",
+      "&quot;": "\"",
+      "&apos;": "'",
+      "&lt;": "<",
+      "&gt;": ">",
+      "&nbsp;": " ",
+    };
+    const namedValue = named[entity.toLowerCase()];
+    if (namedValue !== undefined) return namedValue;
+    const numeric = entity.startsWith("&#x") || entity.startsWith("&#X")
+      ? Number.parseInt(entity.slice(3, -1), 16)
+      : Number.parseInt(entity.slice(2, -1), 10);
+    return Number.isInteger(numeric) && numeric >= 0 && numeric <= 0x10ffff && !(numeric >= 0xd800 && numeric <= 0xdfff)
+      ? String.fromCodePoint(numeric)
+      : entity;
+  });
+}
 
 export function stripMarkdownBold(text: string): string {
-  return text.replace(/\*+/g, "").replace(/\s+/g, " ").trim();
+  return decodeHtmlEntities(text).replace(/\*+/g, "").replace(/\s+/g, " ").trim();
 }
 
 /**
@@ -62,43 +110,40 @@ function normalizeHeadlineComparison(value: string): string {
 export function isUntranslatedRoundupHeadline(headline: string, originalTitle?: string): boolean {
   const trimmed = stripMarkdownBold(headline.normalize("NFKC"));
   if (!trimmed) return true;
-  const unquoted = trimmed
-    .replace(/“[^”]*”|"[^"]*"|‘[^’]*’|'[^']*'/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (ENGLISH_HEADLINE_MARKER.test(unquoted)) {
-    return true;
-  }
-  if (!INDONESIAN_HEADLINE_MARKER.test(unquoted) && !/\byang\b/.test(unquoted)) {
-    return true;
-  }
+  const unquoted = removeQuotedWorkTitles(trimmed);
+  if (isLikelyEnglishHeadline(unquoted)) return true;
   if (!originalTitle?.trim()) return false;
   const normalizedHeadline = normalizeHeadlineComparison(trimmed);
   const normalizedOriginal = normalizeHeadlineComparison(originalTitle);
   const copiesOriginal = normalizedHeadline === normalizedOriginal
     || (normalizedHeadline.length >= 24 && normalizedOriginal.startsWith(normalizedHeadline));
-  return copiesOriginal && !INDONESIAN_HEADLINE_MARKER.test(originalTitle);
+  return copiesOriginal && isLikelyEnglishHeadline(originalTitle);
 }
 
 export function formatRoundupStories(titles: string[], summaries: string[]): string[] {
-  if (titles.length !== ROUNDUP_NUMBER_EMOJIS.length || titles.length !== summaries.length) {
+  if (titles.length !== 4 || titles.length !== summaries.length) {
     throw new Error("Roundup Feed harus berisi tepat empat judul dan empat ringkasan yang berpasangan.");
   }
-  return titles.map((title, index) => `${ROUNDUP_NUMBER_EMOJIS[index]} ${toFacebookBold(normalizeBrand(stripMarkdownBold(title)))}\n${normalizeBrand( summaries[index]!.replace(/\*+/g, "").trim() )}`);
+  // Plain-text digits inherit Facebook's theme color; keycap emoji numerals can stay black in dark mode.
+  return titles.map((title, index) => `${index + 1}. ${toFacebookBold(normalizeBrand(stripMarkdownBold(title)))}\n${normalizeBrand(summaries[index]!.replace(/\*+/g, "").trim())}`);
 }
 
-/** Fixed roundup layout keeps each summary directly under its matching headline. */
+/** Fixed roundup layout keeps each informative summary directly under its headline. */
 export function composeRoundupCaption(input: {
   title: string;
   titles: string[];
   summaries: string[];
+  take?: string;
   question: string;
   hashtags: string[];
 }): string {
   const headline = stripMarkdownBold(input.title.normalize("NFKC")).replace(/^🔥\s*POPBEEZ ROUNDUP:\s*/i, "").trim();
+  const editorialLead = input.take?.trim()
+    ? normalizeBrand(stripMarkdownBold(input.take))
+    : "";
   return [
     `🔥 ${toFacebookBold(`POPBEEZ ROUNDUP: ${normalizeBrand(headline)}`)}`,
-    `Beezers, ada ${input.titles.length} kabar panas yang nggak boleh kamu lewatin hari ini! PopBeez sudah rangkum biar kamu tetap up-to-date:`,
+    ...(editorialLead ? [editorialLead] : []),
     ...formatRoundupStories(input.titles, input.summaries),
     `💬 ${withAudience(normalizeBrand(stripMarkdownBold(input.question)))}`,
     input.hashtags.join(" "),

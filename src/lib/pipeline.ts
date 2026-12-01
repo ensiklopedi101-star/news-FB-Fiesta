@@ -7,14 +7,16 @@ import { classifyPillar, type Pillar } from "@/lib/pillars";
 import { POPBEEZ_ROUNDUP_MIN, roundupSlideUrls, selectedRoundupImage, selectRoundup } from "@/lib/roundup";
 import { witaDayNumber } from "@/lib/publish-slots";
 import { MANUAL_REVIEW_SOURCE_NAMES } from "@/lib/manual-review";
-import { writeNewsCopy, type GeneratedCopy } from "@/lib/ai";
+import { AiGenerationError, writeNewsCopy, type GeneratedCopy } from "@/lib/ai";
 import { getBufferConfigurationGaps } from "@/lib/buffer";
 import { BufferEnqueueOutcomeUnknownError } from "@/lib/buffer-api";
 import { addPageComment, FacebookPublishOutcomeUnknownError, type PageKey } from "@/lib/facebook";
 import { isInstagramPublishingEnabled, publishInstagramPost } from "@/lib/instagram";
 import { publishPost, usesDirectFacebookPublishing } from "@/lib/publisher";
 import { getQueueExpiryCutoff, MAX_QUEUE_AGE_HOURS, isQueueItemExpired } from "@/lib/queue-policy";
-import { pickEditorialVoice } from "@/lib/editorial-voices";
+import { EDITORIAL_VOICES, pickEditorialVoice } from "@/lib/editorial-voices";
+import { curateRoundupWithManager, getContentManagerSettings } from "@/lib/content-manager";
+import type { ContentManagerDecision } from "@/lib/content-manager-core";
 import { indonesianTranslationUrl } from "@/lib/translation-url";
 import { shortenArticleUrl } from "@/lib/shortlink";
 import {
@@ -42,7 +44,10 @@ function isMissingColumnError(error: unknown, column: string): boolean {
 }
 
 
-async function claimNextArticles(): Promise<Article[]> {
+async function claimNextArticles(): Promise<{
+  articles: Article[];
+  managerDecision: ContentManagerDecision | null;
+}> {
   const db = getDb();
   const now = new Date();
   const expiryCutoff = getQueueExpiryCutoff(now);
@@ -55,24 +60,46 @@ async function claimNextArticles(): Promise<Article[]> {
     .set({ status: "expired", errorMessage: expiredMessage, updatedAt: now })
     .where(and(eq(articles.status, "queued"), isExpiredByAge));
   const configuredPages = (["news", "entertainment"] as const)
-    .filter((pageKey) => getBufferConfigurationGaps([pageKey]).length === 0);
-  if (!configuredPages.length) return [];
+    .filter((pageKey) => publishingConfigurationGaps(pageKey).length === 0);
+  if (!configuredPages.length) return { articles: [], managerDecision: null };
   const configuredPageFilter = or(...configuredPages.map((pageKey) => eq(articles.pageKey, pageKey)));
-  if (!configuredPageFilter) return [];
+  if (!configuredPageFilter) return { articles: [], managerDecision: null };
   const staleBefore = new Date(Date.now() - LOCK_STALE_MS);
 
-  // PopBeez (entertainment) is assembled as one ordered Feed roundup. Pillars
-  // provide a soft diversity preference only; no mix is rejected as a rule.
+  // PopBeez (entertainment) is curated & ordered by the Smart Content Manager Agent
+  // (falling back deterministically to selectRoundup if AI curation is unavailable).
   let selectedIds: string[] = [];
+  let managerDecision: ContentManagerDecision | null = null;
   if (configuredPages.includes("entertainment")) {
-    const rows = await db.select({ id: articles.id, title: articles.title, category: articles.category, imageUrl: articles.imageUrl, imageUrls: articles.imageUrls, manualImageUrls: articles.manualImageUrls })
+    const rows = await db.select({
+      id: articles.id,
+      title: articles.title,
+      sourceName: articles.sourceName,
+      category: articles.category,
+      rawText: articles.rawText,
+      imageUrl: articles.imageUrl,
+      imageUrls: articles.imageUrls,
+      manualImageUrls: articles.manualImageUrls,
+      priorityAt: articles.priorityAt,
+      attempts: articles.attempts,
+      sourcePublishedAt: articles.sourcePublishedAt,
+      createdAt: articles.createdAt,
+    })
       .from(articles)
       .where(and(eq(articles.status, "queued"), eq(articles.pageKey, "entertainment")))
-      .orderBy(asc(articles.priorityAt), asc(sql`coalesce(${articles.sourcePublishedAt}, ${articles.createdAt})`))
+      .orderBy(asc(articles.priorityAt), asc(articles.attempts), asc(sql`coalesce(${articles.sourcePublishedAt}, ${articles.createdAt})`))
       .limit(30);
     const eligibleRows = rows.filter((row) => selectedRoundupImage(row));
-    const selection = selectRoundup(eligibleRows.map((row) => ({ ...row, pillar: classifyPillar(row) })));
-    selectedIds = selection?.map((row) => row.id) ?? [];
+    if (eligibleRows.length >= POPBEEZ_ROUNDUP_MIN) {
+      const curated = await curateRoundupWithManager(eligibleRows, { trigger: "publish", budgetMs: 8_500 }).catch(() => null);
+      if (curated) {
+        selectedIds = curated.decision.selectedIds;
+        managerDecision = curated.decision;
+      } else {
+        const selection = selectRoundup(eligibleRows.map((row) => ({ ...row, pillar: classifyPillar(row) })));
+        selectedIds = selection?.map((row) => row.id) ?? [];
+      }
+    }
     // Three queued stories are held for the minimum four-card treatment. Keep
     // other configured Pages moving rather than blocking their queue as well.
   }
@@ -82,7 +109,10 @@ async function claimNextArticles(): Promise<Article[]> {
       .where(and(eq(articles.status, "queued"), eq(articles.pageKey, "news")))
       .orderBy(asc(articles.priorityAt), asc(sql`coalesce(${articles.sourcePublishedAt}, ${articles.createdAt})`))
       .limit(1);
-    if (news) selectedIds = [news.id];
+    if (news) {
+      selectedIds = [news.id];
+      managerDecision = null;
+    }
   }
 
   if (!selectedIds.length) {
@@ -104,7 +134,7 @@ async function claimNextArticles(): Promise<Article[]> {
         .set({ status: "queued", facebookPostId: null, updatedAt: new Date() })
         .where(staleProcessing);
     }
-    return [];
+    return { articles: [], managerDecision: null };
   }
 
   const claimedRows = await db.update(articles)
@@ -119,9 +149,27 @@ async function claimNextArticles(): Promise<Article[]> {
       await db.update(articles).set({ status: "queued", facebookPostId: null, updatedAt: new Date() })
         .where(and(inArray(articles.id, claimedRows.map((row) => row.id)), eq(articles.status, "processing")));
     }
-    return [];
+    return { articles: [], managerDecision: null };
   }
-  return selectedIds.map((id) => byId.get(id)!);
+
+  if (managerDecision && managerDecision.duplicateIds.length > 0) {
+    const cmSettings = await getContentManagerSettings().catch(() => null);
+    if (cmSettings?.autoArchiveDuplicates) {
+      await db.update(articles)
+        .set({
+          status: "removed",
+          errorMessage: "Diarsipkan otomatis oleh Content Manager: topik kembar dengan berita utama di edisi roundup.",
+          updatedAt: new Date(),
+        })
+        .where(and(inArray(articles.id, managerDecision.duplicateIds), eq(articles.status, "queued"), isNull(articles.priorityAt)))
+        .catch(() => undefined);
+    }
+  }
+
+  return {
+    articles: selectedIds.map((id) => byId.get(id)!),
+    managerDecision,
+  };
 }
 
 async function getPublishingPause(): Promise<{ detail: string; nextAllowedAt: string } | null> {
@@ -222,9 +270,19 @@ async function writeGuardedCopy(
   logStage: (stage: string) => void,
   strictFirstDraft: boolean,
   roundupArticles: Article[] = [],
+  managerDecision: ContentManagerDecision | null = null,
 ): Promise<{ copy: GeneratedCopy; originality: OriginalityReport; drafts: number; pillar: Pillar }> {
   const maxDrafts = originalityMaxAttempts();
-  const voice = pickEditorialVoice(article.id);
+  const voice = managerDecision
+    ? (EDITORIAL_VOICES.find((v) => v.id === managerDecision.recommendedVoice) ?? pickEditorialVoice(article.id))
+    : pickEditorialVoice(article.id);
+  const managerBrief = managerDecision
+    ? [
+        managerDecision.roundupTheme ? `Tema edisi: ${managerDecision.roundupTheme}.` : "",
+        managerDecision.writerBrief,
+      ].filter(Boolean).join(" ")
+    : undefined;
+  const seoKeywords = managerDecision?.seoKeywords;
   const score = (copy: GeneratedCopy) => scoreOriginality({
     caption: copy.caption,
     take: copy.take,
@@ -238,7 +296,7 @@ async function writeGuardedCopy(
   });
 
   const pillar = classifyPillar({ title: article.originalTitle, category: article.category });
-  logStage(`pillar=${pillar}`);
+  logStage(`pillar=${pillar}${managerDecision ? ` cm=${managerDecision.mode} cmVoice=${voice.id}` : ""}`);
   let copy = await writeNewsCopy({
     title: article.originalTitle,
     rawText: article.rawText,
@@ -248,6 +306,8 @@ async function writeGuardedCopy(
     budgetMs: AI_DRAFT_BUDGET_MS,
     voice,
     pillar,
+    managerBrief,
+    seoKeywords,
     ...(roundupArticles.length > 1 ? { roundupArticles: roundupArticles.map((story) => ({ title: story.originalTitle, sourceName: story.sourceName, category: story.category, rawText: story.rawText })) } : {}),
   });
   let originality = score(copy);
@@ -264,6 +324,8 @@ async function writeGuardedCopy(
         sourceName: article.sourceName,
         strictOriginality: true,
         pillar,
+        managerBrief,
+        seoKeywords,
         feedback: [
           ...originality.reasons,
           ...(originality.matchedPhrase && !originality.signals.noVerbatim
@@ -315,11 +377,13 @@ async function recordOriginality(
   }
 }
 
-export async function runNewsPipeline(): Promise<RunResult> {
+export async function runNewsPipeline(options?: {
+  deferBackgroundTask?: (task: () => Promise<void>) => void;
+}): Promise<RunResult> {
   const db = getDb();
   const pause = await getPublishingPause();
   if (pause) return { result: "rate-limited", detail: `${pause.detail} Berikutnya bisa mencoba setelah ${pause.nextAllowedAt}.` };
-  const claimedArticles = await claimNextArticles();
+  const { articles: claimedArticles, managerDecision } = await claimNextArticles();
   const article = claimedArticles[0];
   if (!article) {
     const [blocked] = await db.select({ pageKey: articles.pageKey })
@@ -379,7 +443,7 @@ export async function runNewsPipeline(): Promise<RunResult> {
     // A retried article that was previously held by the originality guard gets the
     // stricter brief, so the rewrite is less likely to fail the same way again.
     const retryingHeldCopy = Boolean(article.errorMessage?.startsWith("Ditahan oleh penjaga orisinalitas"));
-    const { copy, originality, drafts, pillar } = await writeGuardedCopy(article, logStage, retryingHeldCopy, roundupArticles);
+    const { copy, originality, drafts, pillar } = await writeGuardedCopy(article, logStage, retryingHeldCopy, roundupArticles, managerDecision);
     logStage(`ai-complete provider=${copy.provider} model=${copy.model} elapsedMs=${copy.elapsedMs} drafts=${drafts} attempts=${copy.attempts.map((attempt) => `${attempt.provider}:${attempt.outcome}`).join(",")}`);
 
     if (isQueueItemExpired(article.sourcePublishedAt ?? article.createdAt)) {
@@ -437,25 +501,51 @@ export async function runNewsPipeline(): Promise<RunResult> {
       updatedAt: new Date(),
       errorMessage: null,
     };
+    const attribution = {
+      segment: isRoundup ? "roundup" as const : null,
+      contentFormat: postFormat === "carousel" ? "carousel" as const : "single_image" as const,
+    };
     try {
       await db.update(articles)
-        .set({ ...readyRow, pillar })
+        .set({ ...readyRow, ...attribution, pillar })
         .where(eq(articles.id, article.id));
     } catch (error) {
-      if (!isMissingColumnError(error, "pillar")) throw error;
-      logStage("pillar-column-missing: jalankan drizzle/0015_content_pillars.sql");
-      await db.update(articles)
-        .set(readyRow)
-        .where(eq(articles.id, article.id));
+      const missingPillar = isMissingColumnError(error, "pillar");
+      const missingAttribution = isMissingColumnError(error, "segment") || isMissingColumnError(error, "content_format");
+      if (!missingPillar && !missingAttribution) throw error;
+      if (missingAttribution) logStage("attribution-columns-missing: jalankan drizzle/0019_popbeez_segments_bio_drafts.sql");
+      if (missingPillar) logStage("pillar-column-missing: jalankan drizzle/0015_content_pillars.sql");
+      const fallback = { ...readyRow, ...(missingAttribution ? {} : attribution), ...(missingPillar ? {} : { pillar }) };
+      try {
+        await db.update(articles).set(fallback).where(eq(articles.id, article.id));
+      } catch (fallbackError) {
+        const fallbackMissingPillar = isMissingColumnError(fallbackError, "pillar");
+        const fallbackMissingAttribution = isMissingColumnError(fallbackError, "segment") || isMissingColumnError(fallbackError, "content_format");
+        if (!fallbackMissingPillar && !fallbackMissingAttribution) throw fallbackError;
+        if (fallbackMissingPillar) logStage("pillar-column-missing: jalankan drizzle/0015_content_pillars.sql");
+        if (fallbackMissingAttribution) logStage("attribution-columns-missing: jalankan drizzle/0019_popbeez_segments_bio_drafts.sql");
+        await db.update(articles).set({
+          ...readyRow,
+          ...(!missingPillar && !fallbackMissingPillar ? { pillar } : {}),
+        }).where(eq(articles.id, article.id));
+      }
     }
     if (articleIds.length > 1) {
-      await Promise.all(articleIds.map((storyId, index) => db.update(articles).set({
-        ...(index > 0 && copy.roundupTitles?.[index] ? { title: copy.roundupTitles[index] } : {}),
-        status: "ready",
-        postFormat,
-        facebookPostId: `${pendingPrefix}:${article.id}`,
-        updatedAt: new Date(),
-      }).where(eq(articles.id, storyId))));
+      await Promise.all(articleIds.map(async (storyId, index) => {
+        const companion = {
+          ...(index > 0 && copy.roundupTitles?.[index] ? { title: copy.roundupTitles[index] } : {}),
+          status: "ready" as const,
+          postFormat,
+          facebookPostId: `${pendingPrefix}:${article.id}`,
+          updatedAt: new Date(),
+        };
+        try {
+          await db.update(articles).set({ ...companion, ...attribution }).where(eq(articles.id, storyId));
+        } catch (error) {
+          if (!isMissingColumnError(error, "segment") && !isMissingColumnError(error, "content_format")) throw error;
+          await db.update(articles).set(companion).where(eq(articles.id, storyId));
+        }
+      }));
     }
     await recordOriginality(article.id, { take: copy.take, voiceId: copy.voiceId, narration: copy.narration }, originality);
 
@@ -480,16 +570,24 @@ export async function runNewsPipeline(): Promise<RunResult> {
 
     if (result.provider === "facebook") {
       // Direct Graph publishing is public immediately; there is no Buffer schedule slot.
-      await db.update(articles)
-        .set({
-          status: "published",
-          postFormat: result.mediaFormat,
-          facebookPostId: result.postId,
-          publishedAt: new Date(),
-          updatedAt: new Date(),
-          errorMessage: null,
-        })
-        .where(inArray(articles.id, articleIds));
+      const publishedRow = {
+        status: "published" as const,
+        postFormat: result.mediaFormat,
+        facebookPostId: result.postId,
+        publishedAt: new Date(),
+        updatedAt: new Date(),
+        errorMessage: null,
+      };
+      try {
+        await db.update(articles).set({
+          ...publishedRow,
+          contentFormat: result.mediaFormat === "carousel" ? "carousel" : "single_image",
+        }).where(inArray(articles.id, articleIds));
+      } catch (error) {
+        if (!isMissingColumnError(error, "content_format")) throw error;
+        logStage("content-format-column-missing: jalankan drizzle/0019_popbeez_segments_bio_drafts.sql");
+        await db.update(articles).set(publishedRow).where(inArray(articles.id, articleIds));
+      }
       if (isRoundup) await db.update(articles).set({ carouselSlides }).where(eq(articles.id, article.id));
       logStage("facebook-published");
 
@@ -508,24 +606,35 @@ export async function runNewsPipeline(): Promise<RunResult> {
       }
 
       // Mirror to Instagram. A failure here is reported but never rolls back the
-      // Facebook post, exactly like the source comment.
+      // Facebook post, exactly like the source comment. On scheduled cron calls,
+      // Instagram container polling can be deferred via Next.js `after()` so
+      // external schedulers with 30s timeouts receive 200 OK immediately.
       let instagramNote = "";
       if (isInstagramPublishingEnabled()) {
-        try {
-          const instagram = await publishInstagramPost({ imageUrls, caption });
-          await db.update(articles)
-            .set({ instagramMediaId: instagram.mediaId, updatedAt: new Date() })
-            .where(eq(articles.id, article.id))
-            .catch(() => undefined);
-          logStage(`instagram-published media=${instagram.mediaId}`);
-        } catch (instagramError) {
-          const instagramMessage = instagramError instanceof Error ? instagramError.message : "Instagram gagal.";
-          instagramNote = ` Instagram belum terkirim: ${instagramMessage.slice(0, 200)}`;
-          await db.update(articles)
-            .set({ errorMessage: `Posting Facebook berhasil; Instagram gagal: ${instagramMessage}`.slice(0, 1_000), updatedAt: new Date() })
-            .where(eq(articles.id, article.id));
-          console.error(`[pipeline] instagram gagal untuk ${article.id}:`, instagramMessage);
-          logStage("instagram-failed");
+        const runInstagramMirror = async () => {
+          try {
+            const instagram = await publishInstagramPost({ imageUrls, caption });
+            await db.update(articles)
+              .set({ instagramMediaId: instagram.mediaId, updatedAt: new Date() })
+              .where(eq(articles.id, article.id))
+              .catch(() => undefined);
+            logStage(`instagram-published media=${instagram.mediaId}`);
+          } catch (instagramError) {
+            const instagramMessage = instagramError instanceof Error ? instagramError.message : "Instagram gagal.";
+            instagramNote = ` Instagram belum terkirim: ${instagramMessage.slice(0, 200)}`;
+            await db.update(articles)
+              .set({ errorMessage: `Posting Facebook berhasil; Instagram gagal: ${instagramMessage}`.slice(0, 1_000), updatedAt: new Date() })
+              .where(eq(articles.id, article.id));
+            console.error(`[pipeline] instagram gagal untuk ${article.id}:`, instagramMessage);
+            logStage("instagram-failed");
+          }
+        };
+
+        if (options?.deferBackgroundTask) {
+          options.deferBackgroundTask(runInstagramMirror);
+          instagramNote = " Cermin Instagram diproses di latar belakang.";
+        } else {
+          await runInstagramMirror();
         }
       }
 
@@ -539,9 +648,16 @@ export async function runNewsPipeline(): Promise<RunResult> {
 
     // Buffer menerima konten ke antreannya; Facebook akan menerbitkannya pada slot jadwal Buffer.
     // Gunakan prefix untuk membedakan ID Buffer dari ID posting Facebook lama tanpa migrasi schema.
-    await db.update(articles)
-      .set({ status: "ready", postFormat: result.mediaFormat, facebookPostId: `buffer:${result.postId}`, publishedAt: null, updatedAt: new Date(), errorMessage: null })
-      .where(inArray(articles.id, articleIds));
+    const bufferQueuedRow = { status: "ready" as const, postFormat: result.mediaFormat, facebookPostId: `buffer:${result.postId}`, publishedAt: null, updatedAt: new Date(), errorMessage: null };
+    try {
+      await db.update(articles).set({
+        ...bufferQueuedRow,
+        contentFormat: result.mediaFormat === "carousel" ? "carousel" : "single_image",
+      }).where(inArray(articles.id, articleIds));
+    } catch (error) {
+      if (!isMissingColumnError(error, "content_format")) throw error;
+      await db.update(articles).set(bufferQueuedRow).where(inArray(articles.id, articleIds));
+    }
     if (isRoundup) await db.update(articles).set({ carouselSlides }).where(eq(articles.id, article.id));
     else await db.update(articles).set({ carouselSlides: result.mediaFormat === "carousel" ? carouselSlides : null }).where(eq(articles.id, article.id));
     logStage("tracking-saved");
@@ -593,8 +709,24 @@ export async function runNewsPipeline(): Promise<RunResult> {
       };
     }
 
+    const transientAiFailure = error instanceof AiGenerationError && article.attempts + 1 < 3;
+    if (transientAiFailure) {
+      await db.update(articles)
+        .set({
+          status: "queued",
+          facebookPostId: null,
+          attempts: sql`${articles.attempts} + 1`,
+          errorMessage: `[Percobaan ${article.attempts + 1}/3] ${message}`.slice(0, 1_000),
+          updatedAt: new Date(),
+        })
+        .where(and(inArray(articles.id, articleIds), or(eq(articles.status, "processing"), eq(articles.status, "ready"))));
+      logStage(`requeued-after-ai-error attempt=${article.attempts + 1}`);
+      console.warn(`[pipeline] artikel ${article.id} dikembalikan ke antrean (percobaan ${article.attempts + 1}/3):`, message);
+      return { result: "failed", articleId: article.id, detail: `Gangguan AI sementara (dikembalikan ke antrean, percobaan ${article.attempts + 1}/3): ${message}` };
+    }
+
     await db.update(articles)
-      .set({ status: "failed", facebookPostId: null, attempts: article.attempts + 1, errorMessage: message.slice(0, 1_000), updatedAt: new Date() })
+      .set({ status: "failed", facebookPostId: null, attempts: sql`${articles.attempts} + 1`, errorMessage: message.slice(0, 1_000), updatedAt: new Date() })
       .where(and(inArray(articles.id, articleIds), or(eq(articles.status, "processing"), eq(articles.status, "ready"))));
     logStage("failed");
     console.error(`[pipeline] artikel ${article.id}:`, message);

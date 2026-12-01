@@ -3,6 +3,9 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { facebookPostUrl, isLivePost, splitArticleSections } from "@/lib/article-sections";
 import { PILLARS, classifyPillar } from "@/lib/pillars";
+import { contentFormatLabel, contentSegmentLabel } from "@/lib/content-taxonomy";
+import { ARTIST_BIO_MAX_FACTS } from "@/lib/artist-bio-constants";
+import type { FacebookInsightsSummary } from "@/lib/facebook-insights-core";
 
 type Feed = {
   id: string;
@@ -51,18 +54,171 @@ type Article = {
   instagramMediaId?: string | null;
 };
 
-type ReviewDraftItem = { title: string; rating: string; genre: string; reason: string; suitableFor: string; imageUrl: string };
+type ReviewDraftItem = { title: string; rating: string; genre: string; reason: string; suitableFor: string; imageUrl: string; sourceUrl: string };
 type ReviewMediaType = "FILM" | "DRAMA" | "MUSIK";
+type ArtistBioDraftFact = { fact: string; sourceUrl: string; imageUrl: string };
+type EditorialPreview = { draftId: string; images: string[]; expiresAt: string; fingerprint: string; title: string };
+type QuizPreview = { draftId: string; imageUrl: string; previewImage: string; expiresAt: string; titles: string[] };
 
 function blankReviewItem(): ReviewDraftItem {
-  return { title: "", rating: "", genre: "", reason: "", suitableFor: "", imageUrl: "" };
+  return { title: "", rating: "", genre: "", reason: "", suitableFor: "", imageUrl: "", sourceUrl: "" };
 }
+
+function blankArtistBioFact(): ArtistBioDraftFact {
+  return { fact: "", sourceUrl: "", imageUrl: "" };
+}
+
+type SystemDiagnostics = {
+  checkedAt: string;
+  health: {
+    level: "healthy" | "warning" | "critical";
+    hoursSinceLastPublish: number | null;
+    minutesSinceLastCron: number | null;
+    minutesSinceLastHarvest: number | null;
+    issues: Array<{ code: string; severity: "warning" | "critical"; title: string; detail: string }>;
+  };
+  heartbeats: {
+    lastCronAt: string | null;
+    lastCronOutcome: string | null;
+    lastCronSummary: string | null;
+    lastHarvestAt: string | null;
+    lastHarvestOutcome: string | null;
+    lastHarvestSummary: string | null;
+    lastFeedFetchedAt: string | null;
+    lastPublishedAt: string | null;
+    lastPublishedTitle: string | null;
+  };
+  queue: {
+    queuedTotal: number;
+    queuedEntertainment: number;
+    imageEligibleEntertainment: number;
+    queuedNews: number;
+    processingCount: number;
+    expiredLast24h: number;
+    failedLast24h: number;
+    publisherLockedUntil: string | null;
+  };
+  cronSetup: {
+    appUrl: string | null;
+    appUrlHost: string | null;
+    shortlinkOnlyHost: string | null;
+    harvestEndpoint: string;
+    cronEndpoint: string;
+  };
+  failingFeeds: Array<{
+    id: string;
+    name: string;
+    pageKey: "news" | "entertainment";
+    feedUrl: string;
+    lastFetchedAt: string | null;
+    lastError: string;
+  }>;
+  failedArticles: Array<{
+    id: string;
+    title: string;
+    sourceName: string;
+    pageKey: "news" | "entertainment";
+    errorMessage: string;
+    attempts: number;
+    updatedAt: string;
+  }>;
+  subsystemErrors: Array<{
+    subsystem: "quiz" | "reels" | "instagram-comment";
+    title: string;
+    errorMessage: string;
+    occurredAt: string | null;
+  }>;
+  recentEvents: Array<{
+    id: string;
+    source: string;
+    trigger: string;
+    outcome: string;
+    summary: string;
+    detail: Record<string, unknown> | null;
+    createdAt: string;
+  }>;
+};
+
+type ContentManagerSettings = {
+  enabled: boolean;
+  autoArchiveDuplicates: boolean;
+  customDirective: string;
+  focusPillars: string[];
+  avoidKeywords: string[];
+  preferredVoice: "auto" | "kritis" | "santai" | "industri" | "penonton";
+};
+
+type ContentManagerOverview = {
+  schemaReady: boolean;
+  settings: ContentManagerSettings;
+  performance: {
+    totalClicks7d: number;
+    publishedPosts7d: number;
+    averageOriginality7d: number;
+    topPillars: Array<{ pillar: string; clicks: number; posts: number }>;
+    topPerformers: Array<{ title: string; pillar: string | null; clicks: number }>;
+    facebookInsights: FacebookInsightsSummary;
+  };
+  eligibleQueueCount: number;
+  recentDecisions: Array<{
+    id: string;
+    mode: string;
+    trigger: string;
+    provider: string | null;
+    model: string | null;
+    slotLabel: string | null;
+    selectedIds: string[];
+    duplicateIds: string[];
+    recommendedVoice: string | null;
+    seoKeywords: string[];
+    roundupTheme: string | null;
+    writerBrief: string | null;
+    editorialReasoning: string;
+    createdAt: string;
+  }>;
+};
+
+type FacebookInsightsSyncResult = {
+  status: string;
+  configured: boolean;
+  eligiblePosts: number;
+  attemptedPosts: number;
+  syncedPosts: number;
+  partialPosts: number;
+  failedPosts: number;
+  lastSyncedAt: string | null;
+  error?: string;
+};
+
+type ContentManagerSimulation = {
+  ok: boolean;
+  eligibleCount: number;
+  error?: string;
+  provider?: string | null;
+  model?: string | null;
+  elapsedMs?: number;
+  decision?: {
+    mode: string;
+    selectedIds: string[];
+    duplicateIds: string[];
+    recommendedVoice: string;
+    seoKeywords: string[];
+    roundupTheme: string;
+    writerBrief: string;
+    editorialReasoning: string;
+  };
+  selectedArticles?: Array<{ slide: number; id: string; title: string; sourceName: string; category: string; pillar: string }>;
+  duplicateArticles?: Array<{ id: string; title: string; sourceName: string }>;
+};
 
 type DashboardData = {
   checkedAt: string;
+  diagnostics?: SystemDiagnostics | null;
   readyToPublish: boolean;
   integrations: Record<string, boolean>;
-  aiModels: { groq: string; gemini: string };
+  aiModels: { groq: string; cohere: string; gemini: string; openRouter: string };
+  contentManager: ContentManagerOverview | null;
+  popbeezEditorialSchemaReady: boolean;
   schedule: { maxPerDay: number; maxPerHour: number; minimumGapMinutes: number; harvestEveryHours: number; maxArticlesPerHarvest: number };
   pillars?: { list: Array<{ id: string; label: string; summary: string; share: string }> };
   publishSchedule: { enabled: boolean; active: boolean; graceMinutes: number; slots: string[]; activeSlot: string | null; nextSlot: string | null; minutesUntilNextSlot: number | null };
@@ -77,7 +233,7 @@ type DashboardData = {
     renderMode: string;
     voices: Array<{ id: string; label: string; summary: string }>;
   };
-  quiz: { lastPostedAt: string | null; lastImageUrl: string | null; lastPostId: string | null; lastError: string | null; tiles: number; maxUses: number; intervalDays: number; schedule: string; schemaReady: boolean };
+  quiz: { lastPostedAt: string | null; lastImageUrl: string | null; lastPostId: string | null; lastError: string | null; tiles: number; answerKey: Array<{ title: string; sourceUrl: string | null; reviewId: string }>; maxUses: number; intervalDays: number; schedule: string; schemaReady: boolean };
   stats: { articles: number; publishedToday: number; bufferQueuedToday: number; enabledFeeds: number; totalFeeds: number; queued: number; processing: number; ready: number; published: number; failed: number; expired: number; removed: number };
   feeds: Feed[];
   articles: Article[];
@@ -87,14 +243,17 @@ type BufferChannel = { id: string; name: string; service: string; type: string; 
 type BufferChannelMapping = { status: "missing-channel-id" | "id-not-found" | "not-a-facebook-page" | "disconnected" | "ready"; channelName?: string };
 type AiAttempt = { provider: string; model: string; outcome: "ok" | "failed" | "skipped"; elapsedMs: number; error?: string };
 type AiDiagnostic = { ok: boolean; requestId?: string; provider?: string; model?: string; elapsedMs?: number; detail?: string; error?: string; attempts: AiAttempt[] };
-type ApiResult = { ok?: boolean; error?: string; result?: string; nextSlot?: string | null; minutesUntilNextSlot?: number | null; titles?: string[]; editionId?: string; imageUrl?: string; detail?: string; title?: string; mediaFormat?: string; provider?: "buffer" | "facebook"; imageUrls?: string[]; videoUrl?: string | null; frames?: number; durationSeconds?: number; added?: number; skipped?: number; inactive?: number; scanned?: number; enriched?: number; imageCandidates?: number; imageBlobStored?: number; limited?: boolean; channels?: BufferChannel[]; mappings?: { news: BufferChannelMapping; entertainment: BufferChannelMapping }; mirrored?: number; failed?: number; results?: Array<{ id: string; title: string; ok: boolean; mediaId?: string; detail?: string }> };
+type ApiResult = { ok?: boolean; error?: string; result?: string; nextSlot?: string | null; minutesUntilNextSlot?: number | null; titles?: string[]; editionId?: string; imageUrl?: string; previewImage?: string; previewImages?: string[]; draftId?: string; expiresAt?: string; outcomeUnknown?: boolean; detail?: string; title?: string; mediaFormat?: string; provider?: "buffer" | "facebook"; imageUrls?: string[]; videoUrl?: string | null; frames?: number; durationSeconds?: number; added?: number; skipped?: number; inactive?: number; scanned?: number; enriched?: number; imageCandidates?: number; imageBlobStored?: number; limited?: boolean; channels?: BufferChannel[]; mappings?: { news: BufferChannelMapping; entertainment: BufferChannelMapping }; mirrored?: number; failed?: number; results?: Array<{ id: string; title: string; ok: boolean; mediaId?: string; detail?: string }> };
 
 const integrationLabels: Record<string, string> = {
   database: "Neon database",
   schema: "Skema database",
+  contentManagerSchema: "Memori Content Manager di Neon",
   feeds: "RSS aktif",
   groq: "Groq AI (utama)",
+  cohere: "Cohere AI (fallback Groq)",
   gemini: "Gemini AI (cadangan)",
+  openRouter: "OpenRouter Free (cadangan)",
   bufferApi: "Buffer API key",
   bufferNews: "Channel Buffer berita",
   bufferEntertainment: "Channel Buffer hiburan",
@@ -151,14 +310,17 @@ function bufferMappingLabel(mapping: BufferChannelMapping) {
   }
 }
 
-type DashboardTab = "overview" | "queue" | "published" | "feeds" | "manual" | "quiz" | "reels" | "originality" | "setup";
+type DashboardTab = "overview" | "contentManager" | "diagnostics" | "queue" | "published" | "feeds" | "manual" | "artistBio" | "quiz" | "reels" | "originality" | "setup";
 
 const DASHBOARD_TABS: Array<{ key: DashboardTab; label: string }> = [
   { key: "overview", label: "Ringkasan" },
+  { key: "contentManager", label: "Content Manager" },
+  { key: "diagnostics", label: "Diagnostik & Error" },
   { key: "queue", label: "Antrean" },
   { key: "published", label: "Sudah terbit" },
   { key: "feeds", label: "Feed RSS" },
-  { key: "manual", label: "Konten manual" },
+  { key: "manual", label: "Rating Top 5" },
+  { key: "artistBio", label: "Artis Bio" },
   { key: "quiz", label: "Kuis" },
   { key: "reels", label: "Reels" },
   { key: "originality", label: "Orisinalitas" },
@@ -170,11 +332,14 @@ const TAB_STORAGE_KEY = "popbeez-dashboard-tab";
 /** One line under the tab bar so each tab explains itself without scrolling. */
 const TAB_HINTS: Record<DashboardTab, string> = {
   overview: "Statistik, kesiapan layanan, kuota harian, dan jadwal slot tayang.",
+  contentManager: "Atur strategi PopBeez, pantau Facebook Insights dan klik shortlink secara terpisah, simulasi kurasi editorial, dan jejak keputusan agent.",
+  diagnostics: "Pantau error sistem, detak cron & panen RSS otomatis, kegagalan feed/AI/publikasi, dan ekspor laporan diagnostik.",
   queue: "Artikel yang masih menunggu dikirim. Maksimal 4 post/hari (pagi · siang · sore · malam) dengan pilar yang bergantian.",
   published: "Post yang sudah keluar dari antrean: terbit, menunggu slot Buffer, atau gagal.",
   feeds: "Sumber RSS untuk halaman Berita dan Hiburan.",
-  manual: "Susun review mingguan enam slide sendiri.",
-  quiz: "Kuis Tebak Drama dari poster review manual.",
+  manual: "Kurasi Rating Drama Top 5 dengan fakta, sumber, dan pratinjau carousel sebelum terbit.",
+  artistBio: "Buat Artis Bio dari satu fakta, satu sumber, dan satu foto wajib; slide tambahan bersifat opsional.",
+  quiz: "Kuis Tebak Drama dari poster crop yang lebih mudah dikenali; kunci jawaban dan sumber disimpan untuk redaksi.",
   reels: "Pilih artikel hiburan dan salin prompt untuk membuat video dengan AI lain; render otomatis tersedia jika encoder disetel.",
   originality: "Penjaga orisinalitas: skor, opini redaksi, dan post yang ditahan.",
   setup: "Daftar environment variable, tes AI, dan tes Buffer.",
@@ -185,6 +350,9 @@ export default function Dashboard() {
   const [secret, setSecret] = useState("");
   const [authenticated, setAuthenticated] = useState(false);
   const [data, setData] = useState<DashboardData | null>(null);
+  const [contentManagerDraft, setContentManagerDraft] = useState<ContentManagerSettings | null>(null);
+  const [contentManagerSimulation, setContentManagerSimulation] = useState<ContentManagerSimulation | null>(null);
+  const [facebookInsightsSync, setFacebookInsightsSync] = useState<FacebookInsightsSyncResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [name, setName] = useState("");
@@ -196,12 +364,19 @@ export default function Dashboard() {
   const [bufferChannels, setBufferChannels] = useState<BufferChannel[]>([]);
   const [bufferMappings, setBufferMappings] = useState<ApiResult["mappings"]>(undefined);
   const [aiDiagnostic, setAiDiagnostic] = useState<AiDiagnostic | null>(null);
+  const [systemDiagnostics, setSystemDiagnostics] = useState<SystemDiagnostics | null>(null);
+  const [diagCopied, setDiagCopied] = useState(false);
   const [imageDrafts, setImageDrafts] = useState<Record<string, string>>({});
   const [reelPromptArticleId, setReelPromptArticleId] = useState("");
   const [reelPromptCopied, setReelPromptCopied] = useState(false);
   const [reviewHeadline, setReviewHeadline] = useState("");
   const [reviewMediaType, setReviewMediaType] = useState<ReviewMediaType>("DRAMA");
   const [reviewItems, setReviewItems] = useState<ReviewDraftItem[]>(() => Array.from({ length: 5 }, blankReviewItem));
+  const [reviewPreview, setReviewPreview] = useState<EditorialPreview | null>(null);
+  const [artistBioName, setArtistBioName] = useState("");
+  const [artistBioFacts, setArtistBioFacts] = useState<ArtistBioDraftFact[]>(() => [blankArtistBioFact()]);
+  const [artistBioPreview, setArtistBioPreview] = useState<EditorialPreview | null>(null);
+  const [quizPreview, setQuizPreview] = useState<QuizPreview | null>(null);
 
   const api = useCallback(async (url: string, init: RequestInit = {}) => {
     const headers = new Headers(init.headers);
@@ -215,9 +390,13 @@ export default function Dashboard() {
 
   const refresh = useCallback(async () => {
     const result = await api("/api/dashboard");
-    setData(result as DashboardData);
+    const dashboard = result as DashboardData;
+    setData(dashboard);
+    if (dashboard.contentManager) {
+      setContentManagerDraft((current) => current ?? dashboard.contentManager!.settings);
+    }
     setAuthenticated(true);
-    return result as DashboardData;
+    return dashboard;
   }, [api]);
 
   async function unlock(event: FormEvent<HTMLFormElement>) {
@@ -324,30 +503,128 @@ export default function Dashboard() {
     }
   }
 
-  async function submitManualReview(event: FormEvent<HTMLFormElement>) {
+  async function previewManualReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!window.confirm("Review ini akan diterbitkan ke halaman PopBeez. Tautan mengikuti aturan komentar pertama. Pastikan rating dan semua informasi sudah benar. Lanjutkan?")) return;
+    const review = {
+      headline: reviewHeadline,
+      mediaType: reviewMediaType,
+      items: reviewItems.map((item) => ({ ...item, rating: Number(item.rating) })),
+    };
+    const fingerprint = JSON.stringify(review);
     setBusy(true);
     setMessage("");
     try {
       const result = await api("/api/admin/manual-review", {
         method: "POST",
-        body: JSON.stringify({
-          headline: reviewHeadline,
-          mediaType: reviewMediaType,
-          items: reviewItems.map((item) => ({ ...item, rating: Number(item.rating) })),
-        }),
+        body: JSON.stringify({ action: "preview", review }),
       });
-      setMessage(result.error
-        ? `Status publikasi belum pasti: ${result.error}`
-        : result.provider === "facebook"
-          ? `Review “${result.title ?? reviewHeadline}” langsung diterbitkan ke halaman Facebook PopBeez.`
+      if (!result.draftId || !result.previewImages?.length) throw new Error("Pratinjau carousel tidak lengkap.");
+      setReviewPreview({ draftId: result.draftId, images: result.previewImages, expiresAt: result.expiresAt ?? "", fingerprint, title: result.title ?? reviewHeadline });
+      setMessage("Pratinjau enam slide siap. Periksa urutan rating, foto, dan sumber sebelum menerbitkan.");
+    } catch (error) {
+      setReviewPreview(null);
+      setMessage(error instanceof Error ? error.message : "Gagal membuat pratinjau review.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publishManualReview() {
+    if (!reviewPreview) return;
+    const currentReview = {
+      headline: reviewHeadline,
+      mediaType: reviewMediaType,
+      items: reviewItems.map((item) => ({ ...item, rating: Number(item.rating) })),
+    };
+    if (reviewPreview.fingerprint !== JSON.stringify(currentReview)) {
+      setMessage("Isi review berubah setelah pratinjau. Buat pratinjau baru sebelum menerbitkan.");
+      return;
+    }
+    if (!window.confirm("Terbitkan persis enam slide yang sedang dipratinjau ke PopBeez? Pastikan semua rating, fakta, dan sumber sudah benar.")) return;
+    setReviewPreview(null);
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api("/api/admin/manual-review", {
+        method: "POST",
+        body: JSON.stringify({ action: "publish", draftId: reviewPreview.draftId }),
+      });
+      if (result.error) {
+        setMessage(result.outcomeUnknown
+          ? `Status publikasi belum pasti; jangan kirim ulang dulu: ${result.error}`
+          : result.error);
+      } else {
+        setMessage(result.provider === "facebook"
+          ? `Review “${result.title ?? reviewHeadline}” langsung diterbitkan ke halaman Facebook PopBeez; sumber dikirim sebagai komentar pertama.`
           : result.mediaFormat === "single"
-            ? "Review tersimpan, tetapi Buffer hanya menerima cover satu gambar. Periksa batas carousel channel Buffer."
-            : `Review “${result.title ?? reviewHeadline}” masuk ke antrean Buffer dalam format carousel enam slide.`);
+            ? "Review diterima Buffer, tetapi hanya cover yang masuk; tautan sumber ikut dicantumkan di caption antrean."
+            : `Review “${result.title ?? reviewHeadline}” masuk ke antrean Buffer sebagai carousel enam slide; tautan sumber ada di caption.`);
+        if (result.detail) setMessage((current) => `${current} Catatan: ${result.detail}`);
+      }
+      setReviewPreview(null);
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Gagal membuat review manual.");
+      setMessage(error instanceof Error ? error.message : "Gagal menerbitkan review manual.");
+      await refresh().catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function previewArtistBio(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const bio = { name: artistBioName, facts: artistBioFacts };
+    const fingerprint = JSON.stringify(bio);
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api("/api/admin/artist-bio", {
+        method: "POST",
+        body: JSON.stringify({ action: "preview", bio }),
+      });
+      if (!result.draftId || !result.previewImages?.length) throw new Error("Pratinjau Artis Bio tidak lengkap.");
+      setArtistBioPreview({ draftId: result.draftId, images: result.previewImages, expiresAt: result.expiresAt ?? "", fingerprint, title: result.title ?? `Kenalan dengan ${artistBioName}` });
+      setMessage(`Pratinjau ${result.previewImages.length} slide Artis Bio siap. Periksa setiap foto, fakta, dan sumber sebelum menerbitkan.`);
+    } catch (error) {
+      setArtistBioPreview(null);
+      setMessage(error instanceof Error ? error.message : "Gagal membuat pratinjau Artis Bio.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publishArtistBio() {
+    if (!artistBioPreview) return;
+    const currentBio = { name: artistBioName, facts: artistBioFacts };
+    if (artistBioPreview.fingerprint !== JSON.stringify(currentBio)) {
+      setMessage("Isi Artis Bio berubah setelah pratinjau. Buat pratinjau baru sebelum menerbitkan.");
+      return;
+    }
+    if (!window.confirm(`Terbitkan persis ${artistBioPreview.images.length} slide Artis Bio yang sedang dipratinjau? Semua fakta harus sudah cocok dengan sumber.`)) return;
+    setArtistBioPreview(null);
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api("/api/admin/artist-bio", {
+        method: "POST",
+        body: JSON.stringify({ action: "publish", draftId: artistBioPreview.draftId }),
+      });
+      if (result.error) {
+        setMessage(result.outcomeUnknown
+          ? `Status publikasi belum pasti; jangan kirim ulang dulu: ${result.error}`
+          : result.error);
+      } else {
+        setMessage(result.provider === "facebook"
+          ? `Artis Bio “${result.title ?? artistBioName}” diterbitkan; sumber fakta dikirim ke komentar pertama.`
+          : result.mediaFormat === "single"
+            ? `Artis Bio “${result.title ?? artistBioName}” masuk ke antrean Buffer sebagai satu foto; tautan sumber ada di caption.`
+            : `Artis Bio “${result.title ?? artistBioName}” masuk ke antrean Buffer sebagai carousel ${artistBioPreview.images.length} foto; tautan sumber ada di caption.`);
+        if (result.detail) setMessage((current) => `${current} Catatan: ${result.detail}`);
+      }
+      setArtistBioPreview(null);
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Gagal menerbitkan Artis Bio.");
       await refresh().catch(() => undefined);
     } finally {
       setBusy(false);
@@ -463,18 +740,55 @@ export default function Dashboard() {
     }
   }
 
-  async function createQuizEdition() {
-    if (!window.confirm("Kuis Tebak Drama akan langsung diposting ke halaman Facebook PopBeez. Lanjutkan?")) return;
+  async function previewQuizEdition() {
     setBusy(true);
     setMessage("");
     try {
-      const result = await api("/api/quiz", { method: "POST" });
-      setMessage(result.result === "posted"
-        ? `Kuis terbit dengan ${result.titles?.length ?? 12} poster.`
-        : result.detail || "Kuis diproses.");
+      const result = await api("/api/quiz", {
+        method: "POST",
+        body: JSON.stringify({ action: "preview" }),
+      });
+      if (!result.draftId || !result.previewImage || !result.imageUrl) throw new Error("Pratinjau kuis tidak lengkap.");
+      setQuizPreview({
+        draftId: result.draftId,
+        imageUrl: result.imageUrl,
+        previewImage: result.previewImage,
+        expiresAt: result.expiresAt ?? "",
+        titles: result.titles ?? [],
+      });
+      setMessage("Pratinjau grid kuis siap. Kunci jawaban beserta sumber tersimpan privat dan tidak tampil pada gambar/caption.");
+    } catch (error) {
+      setQuizPreview(null);
+      setMessage(error instanceof Error ? error.message : "Gagal membuat pratinjau kuis.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function publishQuizEdition() {
+    if (!quizPreview) return;
+    if (!window.confirm("Terbitkan persis grid Tebak Drama yang sedang dipratinjau? Kunci jawaban tidak akan disertakan pada post publik.")) return;
+    setQuizPreview(null);
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api("/api/quiz", {
+        method: "POST",
+        body: JSON.stringify({ action: "publish", draftId: quizPreview.draftId }),
+      });
+      if (result.error) {
+        const baseMessage = result.outcomeUnknown
+          ? `Status publikasi kuis belum pasti; jangan kirim ulang dulu: ${result.error}`
+          : result.error;
+        setMessage(result.detail ? `${baseMessage} Catatan: ${result.detail}` : baseMessage);
+      } else {
+        const baseMessage = `Kuis diterbitkan dengan ${result.titles?.length ?? 5} petunjuk poster; kunci dan sumber tersimpan untuk redaksi.`;
+        setMessage(result.detail ? `${baseMessage} Catatan: ${result.detail}` : baseMessage);
+      }
+      setQuizPreview(null);
       await refresh();
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Gagal membuat kuis.");
+      setMessage(error instanceof Error ? error.message : "Gagal menerbitkan kuis.");
       await refresh().catch(() => undefined);
     } finally {
       setBusy(false);
@@ -534,16 +848,164 @@ export default function Dashboard() {
     }
   }
 
+  async function saveContentManagerSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!contentManagerDraft) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await api("/api/admin/content-manager", {
+        method: "PUT",
+        body: JSON.stringify(contentManagerDraft),
+      }) as unknown as { settings: ContentManagerSettings };
+      if (result.settings) setContentManagerDraft(result.settings);
+      setMessage("Strategi dan preferensi Content Manager tersimpan di Neon.");
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Gagal menyimpan pengaturan Content Manager.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function syncFacebookInsights(force = true) {
+    setBusy(true);
+    setFacebookInsightsSync(null);
+    setMessage("");
+    try {
+      const result = await api("/api/admin/facebook-insights", {
+        method: "POST",
+        body: JSON.stringify({ force }),
+      }) as FacebookInsightsSyncResult;
+      setFacebookInsightsSync(result);
+      await refresh();
+      setMessage(result.status === "synced"
+        ? `Facebook Insights tersinkron: ${result.syncedPosts} post berhasil${result.failedPosts ? `, ${result.failedPosts} gagal` : ""}.`
+        : result.status === "unconfigured"
+          ? result.error ?? "Kredensial Insights belum diatur di server."
+          : result.error ?? `Sinkronisasi Insights: ${result.status}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Sinkronisasi Facebook Insights gagal.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function simulateContentManager() {
+    setBusy(true);
+    setMessage("");
+    setContentManagerSimulation(null);
+    try {
+      const result = await api("/api/admin/content-manager", { method: "POST" }) as unknown as ContentManagerSimulation;
+      setContentManagerSimulation(result);
+      setMessage(result.ok
+        ? `Simulasi selesai melalui ${result.provider ?? "Fallback deterministik"}${result.model ? ` · ${result.model}` : ""}. Tidak ada artikel yang diubah atau diterbitkan.`
+        : result.error ?? "Belum cukup kandidat untuk simulasi.");
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Simulasi Content Manager gagal.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function harvestNow() {
     setBusy(true);
     setMessage("");
     try {
-      const result = await api("/api/harvest", { method: "POST" });
+      const result = await api("/api/harvest?manual=1", { method: "POST" });
       const cap = result.limited ? " Batas panen 50 artikel tercapai." : "";
       setMessage(`Panen selesai: ${result.scanned ?? 0} item diperiksa, ${result.added ?? 0} artikel baru masuk antrean, ${result.enriched ?? 0} diperkaya dari halaman sumber; foto terdeteksi ${result.imageCandidates ?? 0}, tersimpan ke Blob ${result.imageBlobStored ?? 0}.${cap}`);
       await refresh();
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Panen RSS gagal.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function runSystemCheck(options?: { runHarvest?: boolean; probeAi?: boolean }) {
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/diagnostics/system", {
+        method: options?.runHarvest || options?.probeAi ? "POST" : "GET",
+        headers: {
+          Authorization: `Bearer ${secret}`,
+          ...(options?.runHarvest || options?.probeAi ? { "Content-Type": "application/json" } : {}),
+        },
+        ...(options?.runHarvest || options?.probeAi ? { body: JSON.stringify(options) } : {}),
+        cache: "no-store",
+      });
+      const payload = await response.json().catch(() => ({})) as {
+        ok?: boolean;
+        error?: string;
+        diagnostics?: SystemDiagnostics;
+        harvestResult?: { added?: number; scanned?: number; feedsFailed?: number; feedsTotal?: number; error?: string } | null;
+        aiResult?: AiDiagnostic | null;
+      };
+      if (!response.ok || !payload.ok || !payload.diagnostics) {
+        throw new Error(payload.error || `Diagnostik gagal (HTTP ${response.status}).`);
+      }
+      setSystemDiagnostics(payload.diagnostics);
+      if (payload.aiResult) setAiDiagnostic(payload.aiResult);
+      await refresh();
+      const notes: string[] = [`Diagnostik diperbarui (${payload.diagnostics.health.issues.length} temuan)`];
+      if (payload.harvestResult) {
+        notes.push(
+          payload.harvestResult.error
+            ? `Panen gagal: ${payload.harvestResult.error}`
+            : `Panen RSS: +${payload.harvestResult.added ?? 0} baru dari ${payload.harvestResult.scanned ?? 0} item`,
+        );
+      }
+      if (payload.aiResult) {
+        notes.push(
+          payload.aiResult.ok
+            ? `AI aktif (${payload.aiResult.provider} · ${payload.aiResult.model})`
+            : `AI gagal (${payload.aiResult.error ?? "error"})`,
+        );
+      }
+      setMessage(`${notes.join(" · ")}.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Gagal menjalankan diagnostik sistem.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copyDiagnosticsReport() {
+    const activeDiag = systemDiagnostics ?? data?.diagnostics ?? null;
+    if (!activeDiag) return;
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(activeDiag, null, 2));
+      setDiagCopied(true);
+      window.setTimeout(() => setDiagCopied(false), 2_500);
+    } catch {
+      setMessage("Gagal menyalin laporan ke clipboard.");
+    }
+  }
+
+  async function requeueAllFailedArticles() {
+    setBusy(true);
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/retry", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${secret}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ bulk: true }),
+        cache: "no-store",
+      });
+      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; message?: string };
+      if (!response.ok || !result.ok) {
+        throw new Error(result.error || `Gagal memulihkan antrean (HTTP ${response.status}).`);
+      }
+      setMessage(result.message || "Artikel gagal dikembalikan ke antrean.");
+      await refresh();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Gagal memulihkan artikel gagal.");
     } finally {
       setBusy(false);
     }
@@ -666,17 +1128,32 @@ export default function Dashboard() {
     (article.status === "published" || article.status === "ready"),
   );
   const selectedReelPromptArticle = reelPromptArticles.find((article) => article.id === reelPromptArticleId) ?? reelPromptArticles[0];
+  const currentReviewDraft = {
+    headline: reviewHeadline,
+    mediaType: reviewMediaType,
+    items: reviewItems.map((item) => ({ ...item, rating: Number(item.rating) })),
+  };
+  const activeReviewPreview = reviewPreview?.fingerprint === JSON.stringify(currentReviewDraft) ? reviewPreview : null;
+  const currentArtistBioDraft = { name: artistBioName, facts: artistBioFacts };
+  const activeArtistBioPreview = artistBioPreview?.fingerprint === JSON.stringify(currentArtistBioDraft) ? artistBioPreview : null;
+  const activeDiagnostics = systemDiagnostics ?? data?.diagnostics ?? null;
+  const facebookInsightData = data?.contentManager?.performance.facebookInsights;
+  const insightPillars = facebookInsightData?.topPillars.filter((row) => row.posts > 0) ?? [];
+  const insightSegments = facebookInsightData?.topSegments ?? [];
+  const insightFormats = facebookInsightData?.topFormats ?? [];
+  const insightSlots = facebookInsightData?.topSlots ?? [];
+  const diagIssueCount = activeDiagnostics?.health.issues.length ?? 0;
 
   return (
     <main className="dashboard-shell">
       <header className="dashboard-header">
         <div className="brand-mark">N</div>
-        <div className="header-title"><strong>News FB Fiesta</strong><span>Panel redaksi otomatis</span></div>
-        <div className="header-right"><span className={canPublish ? "system-pill ready" : "system-pill pending"}>{canPublish ? "SIAP PUBLIKASI" : "SETUP BELUM LENGKAP"}</span><button className="quiet-button" onClick={() => { setAuthenticated(false); setData(null); setSecret(""); }}>Keluar</button></div>
+        <div className="header-title"><strong>News FB Fiesta v3.0</strong><span>Smart Content Manager · Multi-Provider AI</span></div>
+        <div className="header-right"><span className={canPublish ? "system-pill ready" : "system-pill pending"}>{canPublish ? "SIAP PUBLIKASI" : "SETUP BELUM LENGKAP"}</span><button className="quiet-button" onClick={() => { setAuthenticated(false); setData(null); setContentManagerDraft(null); setContentManagerSimulation(null); setSystemDiagnostics(null); setSecret(""); }}>Keluar</button></div>
       </header>
 
       <section className="dashboard-intro">
-        <div><p className="eyebrow">RINGKASAN SISTEM</p><h1>Dashboard redaksi</h1><p>Pilih tab di bawah: antrean, feed RSS, konten manual, kuis, Reels, dan setup API dipisah supaya tidak perlu scroll panjang.</p></div>
+        <div><p className="eyebrow">RINGKASAN SISTEM</p><h1>Dashboard redaksi</h1><p>Pilih tab di bawah: diagnostik error, antrean, feed RSS, konten manual, kuis, Reels, dan setup API dipisah supaya tidak perlu scroll panjang.</p></div>
         <div className="updated-at">Diperbarui {formatDate(data?.checkedAt ?? null)}</div>
       </section>
 
@@ -684,11 +1161,13 @@ export default function Dashboard() {
 
       <nav className="dashboard-tabs" role="tablist" aria-label="Bagian dashboard">
         {DASHBOARD_TABS.map((tab) => {
-          const badge = tab.key === "queue" ? sections.queue.length
+          const badge = tab.key === "diagnostics" ? diagIssueCount
+            : tab.key === "contentManager" ? (data?.contentManager?.eligibleQueueCount ?? 0)
+            : tab.key === "queue" ? sections.queue.length
             : tab.key === "published" ? sections.done.length
             : tab.key === "feeds" ? (data?.feeds.length ?? 0)
             : null;
-          const alert = tab.key === "published" && failedCount > 0;
+          const alert = (tab.key === "published" && failedCount > 0) || (tab.key === "diagnostics" && diagIssueCount > 0);
           return (
             <button
               key={tab.key}
@@ -708,6 +1187,20 @@ export default function Dashboard() {
       <p className="tab-hint">{TAB_HINTS[activeTab]}</p>
 
       {activeTab === "overview" && (<>
+      {activeDiagnostics && activeDiagnostics.health.issues.length > 0 && (
+        <div className={`diagnostic-result ${activeDiagnostics.health.level === "healthy" ? "success" : "failure"}`} style={{ marginBottom: 14 }}>
+          <strong>
+            {activeDiagnostics.health.level === "critical"
+              ? `Perhatian Otomasi (${activeDiagnostics.health.issues.length} temuan kritis/peringatan)`
+              : `Catatan Otomasi (${activeDiagnostics.health.issues.length} peringatan)`}
+          </strong>
+          <span>{activeDiagnostics.health.issues[0]?.title}: {activeDiagnostics.health.issues[0]?.detail}</span>
+          <div className="diagnostic-actions">
+            <button type="button" className="secondary-button" onClick={() => setActiveTab("diagnostics")}>Buka Diagnostik &amp; Error →</button>
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => void runSystemCheck({ runHarvest: true, probeAi: false })}>{busy ? "Memproses…" : "Panen RSS sekarang"}</button>
+          </div>
+        </div>
+      )}
       <section className="stat-grid" aria-label="Statistik artikel">
         <article className="stat-card"><span>Total artikel tersimpan</span><strong>{data?.stats.articles ?? 0}</strong><small>Semua kategori</small></article>
         <article className="stat-card"><span>Antre sekarang</span><strong>{data?.stats.queued ?? 0}</strong><small>Belum dikirim ke Buffer/Facebook</small></article>
@@ -722,7 +1215,7 @@ export default function Dashboard() {
       <section className="panel readiness-panel">
         <div className="panel-heading"><div><p className="eyebrow">PEMERIKSAAN LAYANAN</p><h2>Apa yang sudah siap?</h2></div><span className="muted">Refresh otomatis tiap menit</span></div>
         <div className="check-grid">{Object.entries(integrationLabels).map(([key, label]) => <div className="check-item" key={key}><span className={checks[key] ? "check-dot good" : "check-dot"} />{label}<strong>{checks[key] ? "Siap" : "Belum"}</strong></div>)}</div>
-        <p className="muted small-note">Panen terjadwal tiap 24 jam (maks. {data?.schedule.maxArticlesPerHarvest ?? 50} berita). Publisher otomatis: maks. <b>{data?.schedule.maxPerDay ?? 4} post/hari</b> (pagi · siang · sore · malam), {data?.schedule.maxPerHour ?? 1} post/jam, jeda minimum {data?.schedule.minimumGapMinutes ?? 210} menit. Ini ritme editorial yang sedang diuji, bukan jaminan distribusi Meta. Review manual tidak dibatasi. Jumlah kiriman Buffer hari ini: {data?.stats.bufferQueuedToday ?? 0}.</p>
+        <p className="muted small-note">Panen terjadwal tiap {data?.schedule.harvestEveryHours ?? 4} jam (maks. {data?.schedule.maxArticlesPerHarvest ?? 50} berita, dan otomatis dipicu oleh <code>/api/cron</code> bila RSS kedaluwarsa). Publisher otomatis: maks. <b>{data?.schedule.maxPerDay ?? 4} post/hari</b> (pagi · siang · sore · malam), {data?.schedule.maxPerHour ?? 1} post/jam, jeda minimum {data?.schedule.minimumGapMinutes ?? 210} menit. Ini ritme editorial yang sedang diuji, bukan jaminan distribusi Meta. Review manual tidak dibatasi. Jumlah kiriman Buffer hari ini: {data?.stats.bufferQueuedToday ?? 0}.</p>
         <div className="slot-row">
           <div className="slot-head">
             <strong>{publishSchedule?.enabled ? (publishSchedule.active ? `Jendela aktif: slot ${publishSchedule.activeSlot} WITA` : "Di luar jadwal tayang") : "Jadwal slot dimatikan"}</strong>
@@ -758,12 +1251,295 @@ export default function Dashboard() {
       </section>
       </>)}
 
+      {activeTab === "contentManager" && (
+      <section className="panel content-manager-panel">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">EDITORIAL AGENT · POPBEEZ</p>
+            <h2>Smart Content Manager</h2>
+            <p className="muted small-note">AI merencanakan kurasi, urutan Slide 1–4, SEO, dan arahan penulis agar tiap kabar ringan dibaca tetapi tetap berisi fakta serta konteks—bukan sekadar daftar. RSS, gambar, dan deduplikasi teknis tetap deterministik; fallback tetap menjaga jadwal publikasi.</p>
+          </div>
+          <span className={`system-pill ${contentManagerDraft?.enabled ? "ready" : "pending"}`}>{contentManagerDraft?.enabled ? "AGENT AKTIF" : "AGENT NONAKTIF"}</span>
+        </div>
+
+        <div className="queue-counts manager-metrics">
+          <span>{data?.contentManager?.eligibleQueueCount ?? 0} kandidat bergambar layak</span>
+          <span>{data?.contentManager?.performance.totalClicks7d ?? 0} klik shortlink · 7 hari</span>
+          <span>{data?.contentManager?.performance.publishedPosts7d ?? 0} post terbit · 7 hari</span>
+          <span>rata-rata orisinalitas {data?.contentManager?.performance.averageOriginality7d ?? 0}/100</span>
+        </div>
+
+        <div className="manager-columns">
+          <form className="manager-config" onSubmit={(event) => void saveContentManagerSettings(event)}>
+            <div className="form-title"><strong>Strategi &amp; arahan redaksi</strong><span>Disimpan di memori bersama Neon dan digunakan konsisten oleh semua provider AI.</span></div>
+            {contentManagerDraft ? <>
+              <label className="manager-toggle"><input type="checkbox" checked={contentManagerDraft.enabled} onChange={(event) => setContentManagerDraft((current) => current ? { ...current, enabled: event.target.checked } : current)} /><span><b>Aktifkan AI Content Manager</b><small>Matikan untuk memakai kurator deterministik saja.</small></span></label>
+              <label className="manager-toggle"><input type="checkbox" checked={contentManagerDraft.autoArchiveDuplicates} onChange={(event) => setContentManagerDraft((current) => current ? { ...current, autoArchiveDuplicates: event.target.checked } : current)} /><span><b>Arsipkan duplikat lintas sumber otomatis</b><small>Artikel prioritas manual tidak akan diarsipkan otomatis.</small></span></label>
+              <label className="full-field">Arahan khusus Pemimpin Redaksi
+                <textarea rows={4} maxLength={600} value={contentManagerDraft.customDirective} onChange={(event) => setContentManagerDraft((current) => current ? { ...current, customDirective: event.target.value } : current)} placeholder="Contoh: utamakan kabar comeback dan jadwal rilis; hindari spekulasi kencan yang belum dikonfirmasi." />
+              </label>
+              <fieldset className="manager-fieldset"><legend>Pilar fokus (opsional)</legend><div className="manager-pillars">{Object.values(PILLARS).map((pillar) => <label key={pillar.id}><input type="checkbox" checked={contentManagerDraft.focusPillars.includes(pillar.id)} onChange={() => setContentManagerDraft((current) => current ? { ...current, focusPillars: current.focusPillars.includes(pillar.id) ? current.focusPillars.filter((id) => id !== pillar.id) : [...current.focusPillars, pillar.id] } : current)} /><span>{pillar.label}</span></label>)}</div></fieldset>
+              <label className="full-field">Topik atau kata kunci yang dihindari (pisahkan koma)
+                <input value={contentManagerDraft.avoidKeywords.join(", ")} maxLength={480} onChange={(event) => setContentManagerDraft((current) => current ? { ...current, avoidKeywords: event.target.value.split(",").map((item) => item.trim()).filter(Boolean).slice(0, 12) } : current)} placeholder="rumor tanpa konfirmasi, spoiler" />
+              </label>
+              <label className="full-field">Nada redaksi pilihan
+                <select value={contentManagerDraft.preferredVoice} onChange={(event) => setContentManagerDraft((current) => current ? { ...current, preferredVoice: event.target.value as ContentManagerSettings["preferredVoice"] } : current)}>
+                  <option value="auto">Otomatis sesuai slot WITA</option>
+                  <option value="kritis">Kritis</option>
+                  <option value="santai">Santai</option>
+                  <option value="industri">Industri</option>
+                  <option value="penonton">Penonton</option>
+                </select>
+              </label>
+              <button type="submit" className="primary-button" disabled={busy}>{busy ? "Menyimpan…" : "Simpan strategi di Neon"}</button>
+            </> : <p className="muted">Pengaturan Content Manager sedang dimuat.</p>}
+          </form>
+
+          <div className="manager-analytics">
+            <div className="form-title"><strong>Performa Facebook · 30 hari</strong><span>Segment, pilar, dan format adalah dimensi terpisah. Metrik hanya dijumlahkan bila Meta benar-benar mengembalikannya.</span></div>
+            {facebookInsightData?.postsAnalyzed ? <>
+              <div className="queue-counts manager-metrics">
+                <span>{facebookInsightData.postsAnalyzed} post dengan metrik tersedia</span>
+                <span>{facebookInsightData.totalMediaViews.toLocaleString("id-ID")} media views · n={facebookInsightData.mediaViewSamples}</span>
+                <span>{facebookInsightData.totalUniqueViewers.toLocaleString("id-ID")} unique viewers · n={facebookInsightData.uniqueViewerSamples}</span>
+                <span>{facebookInsightData.totalClicks.toLocaleString("id-ID")} klik Facebook · n={facebookInsightData.clickSamples}</span>
+                <span>{facebookInsightData.totalReactions.toLocaleString("id-ID")} reaksi · n={facebookInsightData.reactionSamples}</span>
+                <span>{facebookInsightData.totalComments.toLocaleString("id-ID")} komentar · n={facebookInsightData.commentSamples}</span>
+                <span>{facebookInsightData.totalShares.toLocaleString("id-ID")} bagikan · n={facebookInsightData.shareSamples}</span>
+                {facebookInsightData.videoViewSamples > 0 && <span>{facebookInsightData.totalVideoViews.toLocaleString("id-ID")} video views · n={facebookInsightData.videoViewSamples}</span>}
+                <span>{facebookInsightData.totalInteractions.toLocaleString("id-ID")} interaksi lengkap · n={facebookInsightData.interactionSamples}</span>
+                <span>{facebookInsightData.interactionRateSamples} post punya unique viewers untuk rasio</span>
+                <span>{facebookInsightData.averageInteractionRate === null ? "Rasio interaksi/viewer belum tersedia" : `${facebookInsightData.averageInteractionRate.toFixed(1)}% interaksi/unique viewer`}</span>
+              </div>
+              <div className="form-title"><strong>Perbandingan editorial (sampel interaksi lengkap)</strong><span>Angka tiap baris menyebut jumlah post; ini observasi, bukan pendapatan atau bukti sebab-akibat.</span></div>
+              {insightSegments.length > 0 ? <div className="manager-pillar-stats">{insightSegments.map((row) => <div className="manager-pillar-row" key={row.segment}><span>{contentSegmentLabel(row.segment)}</span><b>{row.interactionRate === null ? "Rasio belum tersedia" : `${row.interactionRate.toFixed(1)}% interaksi/viewer`}</b><small>n={row.rateSamples} rasio · {row.posts} interaksi lengkap</small></div>)}</div> : <p className="empty-state compact-empty">Belum ada sampel interaksi lengkap per segmen.</p>}
+              {insightFormats.length > 0 && <div className="manager-pillar-stats">{insightFormats.map((row) => <div className="manager-pillar-row" key={row.contentFormat}><span>{contentFormatLabel(row.contentFormat)}</span><b>{row.interactionRate === null ? "Rasio belum tersedia" : `${row.interactionRate.toFixed(1)}% interaksi/viewer`}</b><small>n={row.rateSamples} rasio · {row.posts} interaksi lengkap</small></div>)}</div>}
+              {insightPillars.length > 0 && <div className="manager-pillar-stats">{insightPillars.map((row) => <div className="manager-pillar-row" key={row.pillar}><span>{PILLARS[row.pillar]?.label ?? row.pillar}</span><b>{row.interactionRate === null ? "Rasio belum tersedia" : `${row.interactionRate.toFixed(1)}% interaksi/viewer`}</b><small>n={row.rateSamples} rasio · {row.posts} interaksi lengkap</small></div>)}</div>}
+              {facebookInsightData.topPerformers.length > 0 && <div className="manager-performers"><strong>Post dengan interaksi terbanyak</strong>{facebookInsightData.topPerformers.slice(0, 3).map((post) => <div key={post.facebookPostId}><b>{post.interactions.toLocaleString("id-ID")} interaksi{post.interactionRate === null ? "" : ` · ${post.interactionRate.toFixed(1)}%`}</b><span>{post.title} · {contentSegmentLabel(post.segment)} · {contentFormatLabel(post.contentFormat)}</span></div>)}</div>}
+              {insightSlots.length > 0 && <div className="manager-performers"><strong>Slot tayang WITA (observasi; jadwal tidak diubah)</strong>{insightSlots.map((slot) => <div key={slot.slotLabel}><b>{slot.interactionRate === null ? "Rasio belum tersedia" : `${slot.interactionRate.toFixed(1)}%`} · n=${slot.rateSamples} rasio</b><span>{slot.slotLabel}{facebookInsightData.recommendedSlot === slot.slotLabel ? " · sinyal teratas (≥3 post ber-viewers)" : ""}</span></div>)}</div>}
+              <small className="muted">Metrik Meta bersifat lifetime per post; pilihan dibatasi 30 hari. Carousel dihitung satu post, bukan per slide. {facebookInsightData.monetization.note} Snapshot: {facebookInsightData.lastSyncedAt ? formatDate(facebookInsightData.lastSyncedAt) : "belum ada"}.</small>
+            </> : <><p className="empty-state compact-empty">{facebookInsightData?.configured ? "Insights aktif tetapi belum ada snapshot dengan metrik yang benar-benar tersedia. Sinkronkan post Facebook terbaru." : "Insight Facebook belum terhubung. Pasang kredensial server-side; kurasi tetap berjalan dengan sinyal yang tersedia."}</p><small className="muted">{facebookInsightData?.monetization.note ?? "Integrasi saat ini tidak membaca payout atau pendapatan; views dan interaksi bukan penghasilan."}</small></>}
+            {facebookInsightData?.lastError && <p className="error-text">{facebookInsightData.lastError}</p>}
+            <button type="button" className="secondary-button" onClick={() => void syncFacebookInsights(true)} disabled={busy || !data?.contentManager?.performance.facebookInsights.configured || Boolean(data?.publishSchedule.enabled && data.publishSchedule.active)}>{busy ? "Memproses…" : data?.publishSchedule.enabled && data.publishSchedule.active ? "Sinkronisasi ditahan saat slot publikasi" : "Sinkronkan Insights sekarang"}</button>
+            {facebookInsightsSync && <small className="muted">{facebookInsightsSync.attemptedPosts} dicoba · {facebookInsightsSync.syncedPosts} berhasil · {facebookInsightsSync.partialPosts} parsial · {facebookInsightsSync.failedPosts} gagal.</small>}
+            <div className="form-title"><strong>Klik shortlink · 7 hari</strong><span>Klik ke sumber, terpisah dari media views dan interaksi Facebook.</span></div>
+            {(data?.contentManager?.performance.topPillars.length ?? 0) > 0 ? <div className="manager-pillar-stats">{data?.contentManager?.performance.topPillars.map((pillar) => <div className="manager-pillar-row" key={pillar.pillar}><span>{PILLARS[pillar.pillar as keyof typeof PILLARS]?.label ?? pillar.pillar}</span><b>{pillar.clicks} klik</b><small>{pillar.posts} post</small></div>)}</div> : <p className="empty-state compact-empty">Belum ada klik shortlink untuk membandingkan pilar.</p>}
+            {(data?.contentManager?.performance.topPerformers.length ?? 0) > 0 && <div className="manager-performers"><strong>Post dengan klik terbanyak</strong>{data?.contentManager?.performance.topPerformers.slice(0, 3).map((post) => <div key={`${post.title}-${post.clicks}`}><b>{post.clicks} klik</b><span>{post.title}</span></div>)}</div>}
+            <div className="manager-simulate">
+              <strong>Simulasi rapat redaksi langsung</strong>
+              <p className="muted small-note">Menjalankan kurator dengan strategi tersimpan pada antrean Hiburan saat ini, menyimpan jejak keputusan, tetapi tidak mengubah status artikel dan tidak memublikasikan. Simpan perubahan strategi terlebih dahulu.</p>
+              <button type="button" className="secondary-button" onClick={() => void simulateContentManager()} disabled={busy || (data?.contentManager?.eligibleQueueCount ?? 0) < 4}>{busy ? "Memproses…" : "Simulasikan kurasi sekarang"}</button>
+              {(data?.contentManager?.eligibleQueueCount ?? 0) < 4 && <small className="muted">Perlu minimal 4 kandidat Hiburan bergambar layak untuk simulasi.</small>}
+            </div>
+          </div>
+        </div>
+
+        {contentManagerSimulation?.ok && contentManagerSimulation.decision && <section className="manager-preview">
+          <div className="panel-heading"><div><p className="eyebrow">HASIL SIMULASI · {contentManagerSimulation.provider ?? "Fallback deterministik"}{contentManagerSimulation.model ? ` · ${contentManagerSimulation.model}` : ""}</p><h3>{contentManagerSimulation.decision.roundupTheme}</h3></div><span className="format-tag carousel">{contentManagerSimulation.elapsedMs ?? 0} ms</span></div>
+          <div className="manager-slide-list">{contentManagerSimulation.selectedArticles?.map((article) => <article key={article.id}><b>Slide {article.slide} · {article.pillar}</b><strong>{article.title}</strong><small>{article.sourceName} · {article.category}</small></article>)}</div>
+          <div className="manager-decision-copy"><p><b>Nada:</b> {contentManagerSimulation.decision.recommendedVoice} · <b>SEO:</b> {contentManagerSimulation.decision.seoKeywords.join(" · ")}</p><p><b>Writer brief:</b> {contentManagerSimulation.decision.writerBrief}</p><p><b>Alasan editorial:</b> {contentManagerSimulation.decision.editorialReasoning}</p></div>
+          {(contentManagerSimulation.duplicateArticles?.length ?? 0) > 0 && <p className="muted small-note"><b>Kandidat duplikat terdeteksi (tidak diubah simulasi):</b> {contentManagerSimulation.duplicateArticles?.map((article) => `${article.title} — ${article.sourceName}`).join(" · ")}</p>}
+        </section>}
+
+        <div className="manager-history">
+          <div className="form-title"><strong>Memori keputusan agent</strong><span>Terbaru dulu; keputusan disimpan maksimal 14 hari.</span></div>
+          {(data?.contentManager?.recentDecisions.length ?? 0) > 0 ? <div className="manager-decision-list">{data?.contentManager?.recentDecisions.map((decision) => <article key={decision.id}>
+            <div className="manager-decision-header"><b>{decision.trigger === "simulation" ? "Simulasi" : "Publikasi"} · {decision.mode === "ai" ? "AI" : "Fallback deterministik"}</b><time>{formatDate(decision.createdAt)}</time></div>
+            <strong>{decision.roundupTheme || "Edisi PopBeez"}</strong>
+            <p>{decision.editorialReasoning}</p>
+            <small>{decision.provider ?? "tanpa provider"}{decision.model ? ` · ${decision.model}` : ""} · {decision.selectedIds.length} terpilih · {decision.duplicateIds.length} duplikat · {decision.recommendedVoice ?? "nada otomatis"}</small>
+          </article>)}</div> : <p className="empty-state compact-empty">Belum ada keputusan tersimpan. Jalankan simulasi untuk menguji agent, atau tunggu edisi berikutnya.</p>}
+        </div>
+        <p className="muted small-note">Jika tabel belum tersedia, sistem mencoba membuatnya otomatis. Migrasi terkontrol: <code>drizzle/0017_content_manager.sql</code>. Kunci AI tidak disimpan di sini; router menggunakan Groq → Cohere → Gemini → Gemini cadangan → OpenRouter Free.</p>
+      </section>
+      )}
+
+      {activeTab === "diagnostics" && (
+      <section className="panel readiness-panel">
+        <div className="panel-heading">
+          <div>
+            <p className="eyebrow">PEMANTAU OTOMASI &amp; ERROR</p>
+            <h2>Diagnostik Sistem, Cron &amp; RSS</h2>
+            <p className="muted small-note">
+              Halaman ini membaca langsung status database Neon, detak pemicu cron otomatis, error pengambilan RSS, kegagalan AI/orisinalitas, serta error Graph API tanpa perlu membuka SQL editor.
+            </p>
+          </div>
+          <span className={activeDiagnostics?.health.level === "healthy" ? "system-pill ready" : "system-pill pending"}>
+            {activeDiagnostics?.health.level === "critical" ? "PERLU TINDAKAN" : activeDiagnostics?.health.level === "warning" ? "ADA PERINGATAN" : "SEHAT"}
+          </span>
+        </div>
+
+        <div className="diagnostic-actions" style={{ flexWrap: "wrap", marginBottom: 14 }}>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => void runSystemCheck()}>
+            {busy ? "Memeriksa…" : "Muat ulang diagnostik"}
+          </button>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => void runSystemCheck({ runHarvest: true, probeAi: true })}>
+            {busy ? "Menjalankan…" : "Panen RSS + Uji AI sekarang"}
+          </button>
+          <button type="button" className="secondary-button" disabled={busy || !canPublish} onClick={() => void publishOne()}>
+            Terbitkan 1 post manual
+          </button>
+          {(activeDiagnostics?.failedArticles.length ?? 0) > 0 && (
+            <button type="button" className="secondary-button" disabled={busy} onClick={() => void requeueAllFailedArticles()}>
+              Pulihkan artikel gagal ({activeDiagnostics?.failedArticles.length})
+            </button>
+          )}
+          <button type="button" className="quiet-button" disabled={!activeDiagnostics} onClick={() => void copyDiagnosticsReport()}>
+            {diagCopied ? "Laporan tersalin ✓" : "Salin laporan JSON"}
+          </button>
+        </div>
+
+        <section className="stat-grid" aria-label="Detak otomasi">
+          <article className="stat-card">
+            <span>Detak /api/cron terakhir</span>
+            <strong>{activeDiagnostics?.health.minutesSinceLastCron != null ? `${activeDiagnostics.health.minutesSinceLastCron} mnt lalu` : "Belum tercatat"}</strong>
+            <small>{formatDate(activeDiagnostics?.heartbeats.lastCronAt ?? null)} · {activeDiagnostics?.heartbeats.lastCronOutcome ?? "—"}</small>
+          </article>
+          <article className="stat-card">
+            <span>Panen RSS terakhir</span>
+            <strong>{activeDiagnostics?.health.minutesSinceLastHarvest != null ? `${activeDiagnostics.health.minutesSinceLastHarvest} mnt lalu` : "Belum pernah"}</strong>
+            <small>{formatDate(activeDiagnostics?.heartbeats.lastFeedFetchedAt ?? activeDiagnostics?.heartbeats.lastHarvestAt ?? null)}</small>
+          </article>
+          <article className="stat-card">
+            <span>Post terakhir terbit</span>
+            <strong className={(activeDiagnostics?.health.hoursSinceLastPublish ?? 0) >= 14 ? "number-alert" : ""}>
+              {activeDiagnostics?.health.hoursSinceLastPublish != null ? `${activeDiagnostics.health.hoursSinceLastPublish} jam lalu` : "Belum ada"}
+            </strong>
+            <small>{formatDate(activeDiagnostics?.heartbeats.lastPublishedAt ?? null)}</small>
+          </article>
+          <article className="stat-card">
+            <span>Kandidat Carousel Hiburan</span>
+            <strong className={(activeDiagnostics?.queue.imageEligibleEntertainment ?? 0) < 4 ? "number-alert" : ""}>
+              {activeDiagnostics?.queue.imageEligibleEntertainment ?? 0}/4 layak
+            </strong>
+            <small>{activeDiagnostics?.queue.queuedEntertainment ?? 0} di antrean · {activeDiagnostics?.queue.expiredLast24h ?? 0} kedaluwarsa (24j)</small>
+          </article>
+        </section>
+
+        <div className="setup-grid" style={{ marginTop: 14 }}>
+          {(activeDiagnostics?.health.issues ?? []).length === 0 ? (
+            <article className="setup-card">
+              <span className="check-dot good" />
+              <div>
+                <strong>Tidak ada error atau hambatan aktif</strong>
+                <p>Detak cron, pengambilan feed RSS, dan antrean berjalan normal.</p>
+              </div>
+              <b>Normal</b>
+            </article>
+          ) : (
+            (activeDiagnostics?.health.issues ?? []).map((issue, idx) => (
+              <article className="setup-card" key={`${issue.code}-${idx}`}>
+                <span className="check-dot" />
+                <div>
+                  <strong>{issue.title}</strong>
+                  <p>{issue.detail}</p>
+                </div>
+                <b className="number-alert">{issue.severity === "critical" ? "Kritis" : "Peringatan"}</b>
+              </article>
+            ))
+          )}
+        </div>
+
+        {activeDiagnostics && (
+          <div className="diagnostic-result" style={{ marginTop: 14 }}>
+            <strong>Checklist Jadwal Eksternal (cron-job.org)</strong>
+            <span>
+              1) Publisher otomatis (tiap 15 menit, metode <b>GET</b> atau <b>POST</b>, batas waktu <b>30 detik</b>): <code>{activeDiagnostics.cronSetup.cronEndpoint}</code>
+            </span>
+            <span>
+              2) Panen RSS (tiap 2–4 jam, metode <b>GET</b> atau <b>POST</b>, batas waktu <b>30 detik</b>): <code>{activeDiagnostics.cronSetup.harvestEndpoint}</code>
+            </span>
+            <small>
+              Header wajib pada kedua job: <code>Authorization: Bearer &lt;CRON_SECRET&gt;</code>.{" "}
+              {activeDiagnostics.cronSetup.shortlinkOnlyHost
+                ? `Jangan gunakan domain shortlink (${activeDiagnostics.cronSetup.shortlinkOnlyHost}) untuk cron karena semua jalur selain /s/* dikembalikan 404.`
+                : ""}
+            </small>
+          </div>
+        )}
+
+        {(activeDiagnostics?.failingFeeds.length ?? 0) > 0 && (
+          <div style={{ marginTop: 18 }}>
+            <p className="eyebrow">ERROR FEED RSS ({activeDiagnostics?.failingFeeds.length})</p>
+            <div className="feed-list">
+              {activeDiagnostics?.failingFeeds.map((feed) => (
+                <article className="feed-row" key={feed.id}>
+                  <div className="feed-row-main">
+                    <strong>{feed.name} <span className={`tag ${feed.pageKey}`}>{pageLabel(feed.pageKey)}</span></strong>
+                    <small className="muted">Diperiksa: {formatDate(feed.lastFetchedAt)} · {feed.feedUrl}</small>
+                    <p className="article-error" style={{ margin: "4px 0 0" }}>{feed.lastError}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(activeDiagnostics?.failedArticles.length ?? 0) > 0 && (
+          <div style={{ marginTop: 18 }}>
+            <p className="eyebrow">ARTIKEL GAGAL DIPROSES ({activeDiagnostics?.failedArticles.length})</p>
+            <div className="feed-list">
+              {activeDiagnostics?.failedArticles.map((item) => (
+                <article className="feed-row" key={item.id}>
+                  <div className="feed-row-main">
+                    <strong>{item.title}</strong>
+                    <small className="muted">{item.sourceName} · Percobaan {item.attempts}x · {formatDate(item.updatedAt)}</small>
+                    <p className="article-error" style={{ margin: "4px 0 0" }}>{item.errorMessage}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {(activeDiagnostics?.subsystemErrors.length ?? 0) > 0 && (
+          <div style={{ marginTop: 18 }}>
+            <p className="eyebrow">CATATAN SUBSISTEM (INSTAGRAM / KOMENTAR / KUIS / REELS)</p>
+            <div className="feed-list">
+              {activeDiagnostics?.subsystemErrors.map((err, index) => (
+                <article className="feed-row" key={`${err.subsystem}-${index}`}>
+                  <div className="feed-row-main">
+                    <strong>[{err.subsystem.toUpperCase()}] {err.title}</strong>
+                    <small className="muted">{formatDate(err.occurredAt)}</small>
+                    <p className="article-error" style={{ margin: "4px 0 0" }}>{err.errorMessage}</p>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div style={{ marginTop: 18 }}>
+          <p className="eyebrow">RIWAYAT EKSEKUSI OTOMATIS TERBARU ({activeDiagnostics?.recentEvents.length ?? 0})</p>
+          {(activeDiagnostics?.recentEvents.length ?? 0) === 0 ? (
+            <p className="muted small-note">Belum ada riwayat terekam. Begitu <code>/api/cron</code> atau <code>/api/harvest</code> terpanggil, setiap eksekusi akan muncul di sini.</p>
+          ) : (
+            <div className="feed-list">
+              {activeDiagnostics?.recentEvents.map((event) => (
+                <article className="feed-row" key={event.id}>
+                  <div className="feed-row-main">
+                    <strong>
+                      <code>{event.source}</code> · <span className={event.outcome === "error" ? "number-alert" : ""}>{event.outcome}</span>{" "}
+                      <small className="muted">({event.trigger === "manual" ? "manual" : "terjadwal"} · {formatDate(event.createdAt)})</small>
+                    </strong>
+                    <small>{event.summary}</small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+      )}
+
       {activeTab === "setup" && (
       <section className="panel readiness-panel setup-panel">
         <div className="panel-heading"><div><p className="eyebrow">PANDUAN SETUP API</p><h2>Hubungkan AI dan Buffer</h2></div><a className="feed-url" href="https://vercel.com/dashboard" target="_blank" rel="noreferrer">Buka Vercel ↗</a></div>
         <div className="setup-grid">
-          <article className="setup-card"><span className={checks.groq ? "check-dot good" : "check-dot"} /><div><strong>Groq AI (utama)</strong><p>Model aktif: <code>{data?.aiModels.groq || "llama-3.3-70b-versatile"}</code>. Jika model tak tersedia atau key tak berizin, aplikasi beralih ke Gemini.</p></div><b>{checks.groq ? "Key tersedia" : "Opsional"}</b></article>
-          <article className="setup-card"><span className={checks.gemini ? "check-dot good" : "check-dot"} /><div><strong>Gemini AI (cadangan)</strong><p>Model aktif: <code>{data?.aiModels.gemini || "gemini-3.8-flash"}</code>. Key cadangan dicoba jika Gemini utama gagal.</p></div><b>{checks.gemini ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.groq ? "check-dot good" : "check-dot"} /><div><strong>Groq AI (utama)</strong><p>Model aktif: <code>{data?.aiModels.groq || "llama-3.3-70b-versatile"}</code>. Jika model tak tersedia atau key tak berizin, aplikasi beralih ke Cohere.</p></div><b>{checks.groq ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.cohere ? "check-dot good" : "check-dot"} /><div><strong>Cohere AI (fallback Groq)</strong><p>Atur <code>COHERE_API_KEY</code> di Vercel. Model aktif: <code>{data?.aiModels.cohere || "Command chat otomatis"}</code>; <code>COHERE_MODEL</code> opsional. Pemakaian mengikuti kuota/kredit atau paket akun Cohere.</p></div><b>{checks.cohere ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.gemini ? "check-dot good" : "check-dot"} /><div><strong>Gemini AI (cadangan)</strong><p>Model aktif: <code>{data?.aiModels.gemini || "otomatis"}</code>. Dicoba setelah Groq dan Cohere gagal; key cadangan dicoba jika Gemini utama gagal.</p></div><b>{checks.gemini ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.openRouter ? "check-dot good" : "check-dot"} /><div><strong>OpenRouter Free (cadangan terakhir)</strong><p>Atur <code>OPENROUTER_API_KEY</code> opsional di Vercel. Model disaring agar hanya memakai <code>:free</code> / <code>openrouter/free</code>; pilihan saat ini: <code>{data?.aiModels.openRouter || "otomatis"}</code>.</p></div><b>{checks.openRouter ? "Key tersedia" : "Opsional"}</b></article>
           <article className="setup-card"><span className={checks.bufferApi ? "check-dot good" : "check-dot"} /><div><strong>Buffer API</strong><p>Tambahkan <code>BUFFER_API_KEY</code> dari pengaturan/developer portal Buffer ke Vercel. Aplikasi mengirim post ke antrean Buffer; Buffer yang menerbitkannya pada jadwal channel.</p><a className="feed-url" href="https://developers.buffer.com/" target="_blank" rel="noreferrer">Dokumentasi API Buffer ↗</a></div><b>{checks.bufferApi ? "Tersedia" : "Belum diatur"}</b></article>
           <article className="setup-card"><span className={checks.bufferNews ? "check-dot good" : "check-dot"} /><div><strong>Channel Buffer — Berita</strong><p>Atur <code>BUFFER_NEWS_CHANNEL_ID</code> ke ID channel Facebook Page berita di Buffer.</p></div><b>{checks.bufferNews ? "Tersedia" : "Belum diatur"}</b></article>
           <article className="setup-card"><span className={checks.bufferEntertainment ? "check-dot good" : "check-dot"} /><div><strong>Channel Buffer — Hiburan</strong><p>Atur <code>BUFFER_ENTERTAINMENT_CHANNEL_ID</code> ke ID channel Facebook Page hiburan di Buffer.</p></div><b>{checks.bufferEntertainment ? "Tersedia" : "Belum diatur"}</b></article>
@@ -772,7 +1548,7 @@ export default function Dashboard() {
           <article className="setup-card"><span className="check-dot good" /><div><strong>Landing page — feed otomatis</strong><p>Landing page cukup memanggil <code>GET /api/public/posts?page=entertainment&amp;limit=12</code> (bisa dari mana saja, CORS terbuka). Setiap post yang sudah terbit di Facebook/Instagram langsung muncul di JSON itu. Tidak ada cron atau deploy ulang yang dibutuhkan; cukup satu <code>fetch</code> + <code>setInterval</code> 60 detik di landing page.</p><a className="feed-url" href="/api/public/posts?limit=3" target="_blank" rel="noreferrer">Lihat contoh feed ↗</a></div><b>Aktif</b></article>
           <article className="setup-card"><span className={checks.blobStorage ? "check-dot good" : "check-dot"} /><div><strong>Vercel Blob — gambar artikel</strong><p>Atur <code>BLOB_READ_WRITE_TOKEN</code> agar foto RSS disimpan sebagai URL publik tahan lama. Tanpa token, aplikasi tetap mencoba foto sumber langsung.</p></div><b>{checks.blobStorage ? "Tersedia" : "Belum diatur"}</b></article>
         </div>
-        {(checks.groq || checks.gemini) && <div className="diagnostic-actions">
+        {(checks.groq || checks.cohere || checks.gemini || checks.openRouter) && <div className="diagnostic-actions">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => void testAiConnection()}>{busy ? "Memeriksa…" : "Tes koneksi AI (tanpa menerbitkan)"}</button>
           <p className="muted small-note">Tes ini mengirim prompt teknis singkat ke provider aktif dan memakai sedikit kuota API. Tes tidak menyimpan hasil dan tidak mengirim apa pun ke Buffer/Facebook.</p>
         </div>}
@@ -849,47 +1625,101 @@ export default function Dashboard() {
 
       {activeTab === "quiz" && (
       <section className="panel quiz-panel">
-        <div className="panel-heading"><div><p className="eyebrow">KUIS INTERAKSI</p><h2>Tebak Drama</h2><p className="muted small-note">Grid 2×3: lima poster acak dari review manual PopBeez, sel pojok kanan bawah berisi logo dan tulisan “Tebak Drama”. Tayang otomatis {data?.quiz.schedule} bila sudah {data?.quiz.intervalDays ?? 14} hari sejak edisi terakhir. Satu poster maksimal dipakai {data?.quiz.maxUses ?? 3}× kuis.</p></div><span className="format-tag carousel">PopBeez · 5 poster</span></div>
+        <div className="panel-heading"><div><p className="eyebrow">KUIS INTERAKSI</p><h2>Tebak Drama</h2><p className="muted small-note">Grid 2×3 memakai crop artwork poster drama asli agar cast, palet, dan komposisinya mudah dikenali; pilihan film/musik tidak masuk kumpulan jawaban. Jadwal otomatis tetap {data?.quiz.schedule}, interval {data?.quiz.intervalDays ?? 14} hari. Setiap edisi menyimpan kunci jawaban dan tautan sumber secara privat.</p></div><span className="format-tag carousel">Segmen · Tebak Drama</span></div>
         {data?.quiz.lastImageUrl ? <div className="quiz-preview">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={data.quiz.lastImageUrl} alt="Edisi kuis terakhir" loading="lazy" />
           <div className="quiz-preview-meta">
-            <strong>Edisi terakhir · {data.quiz.tiles} poster</strong>
+            <strong>Edisi terakhir · {data.quiz.tiles} petunjuk poster</strong>
             <span>{formatDate(data.quiz.lastPostedAt)}</span>
             {facebookPostUrl(data.quiz.lastPostId) && <a className="article-source" href={facebookPostUrl(data.quiz.lastPostId)!} target="_blank" rel="noreferrer">Buka post kuis ↗</a>}
             {data.quiz.lastError && <p className="article-error">{data.quiz.lastError}</p>}
+            {data.quiz.answerKey.length > 0 && <details className="quiz-answer-key"><summary>Kunci jawaban redaksi · {data.quiz.answerKey.length} judul</summary>
+              <ol>{data.quiz.answerKey.map((answer, index) => <li key={`${answer.reviewId}-${index}`}><strong>{answer.title}</strong>{answer.sourceUrl ? <> · <a className="article-source" href={answer.sourceUrl} target="_blank" rel="noreferrer">sumber ↗</a></> : <small className="muted"> · sumber tidak tersimpan pada edisi lama</small>}</li>)}</ol>
+            </details>}
           </div>
-        </div> : <div className="empty-state"><strong>Belum ada kuis.</strong><span>Butuh minimal lima poster dari review manual; satu review manual sudah berisi lima poster.</span></div>}
-        {!data?.quiz.schemaReady && <p className="muted small-note">Tabel <code>quiz_editions</code> belum ada. Jalankan <code>drizzle/0010_quiz_editions.sql</code> di Neon untuk mengaktifkan kuis.</p>}
-        <button type="button" className="secondary-button" disabled={busy} onClick={() => void createQuizEdition()}>{busy ? "Menyiapkan…" : "Buat & posting kuis sekarang"}</button>
-        <p className="muted small-note">Tombol ini melewati jadwal dan langsung menerbitkan ke halaman Facebook PopBeez. Kuis tidak punya kunci jawaban; caption hanya mengajak menebak nomor poster. Poster dipilih acak dan setiap poster berhenti dipakai setelah {data?.quiz.maxUses ?? 3}× kuis.</p>
+        </div> : <div className="empty-state"><strong>Belum ada kuis.</strong><span>Butuh lima poster yang belum habis pakai dari review manual khusus drama; satu Rating Drama Top 5 menyediakan lima kandidat.</span></div>}
+        {quizPreview && <div className="editorial-preview-card">
+          <div className="form-title"><strong>Pratinjau kuis sebelum terbit</strong><span>{quizPreview.expiresAt ? `Berlaku sampai ${formatDate(quizPreview.expiresAt)}` : "Draf siap"} · kunci jawaban disimpan privat</span></div>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img className="quiz-grid-preview" src={quizPreview.previewImage} alt="Pratinjau grid Tebak Drama" />
+          <p className="muted small-note">Periksa keterbacaan nomor dan crop petunjuk. Nama jawaban tidak dicetak pada gambar maupun caption.</p>
+          <button type="button" className="primary-button" disabled={busy} onClick={() => void publishQuizEdition()}>Terbitkan pratinjau ini</button>
+        </div>}
+        {(!data?.quiz.schemaReady || !data.popbeezEditorialSchemaReady) && <p className="muted small-note">Skema kuis/atribusi belum siap. Jalankan migrasi <code>drizzle/0019_popbeez_segments_bio_drafts.sql</code> di Neon.</p>}
+        <button type="button" className="secondary-button" disabled={busy || !data?.quiz.schemaReady || !data?.popbeezEditorialSchemaReady} onClick={() => void previewQuizEdition()}>{busy ? "Menyiapkan…" : "Buat pratinjau kuis"}</button>
+        <p className="muted small-note">Tombol pratinjau tidak menerbitkan apa pun. Jadwal otomatis yang sudah ada tidak diubah; terbit manual hanya terjadi setelah tombol konfirmasi pada pratinjau.</p>
       </section>
       )}
 
       {activeTab === "manual" && (
       <section className="panel manual-review-panel">
-        <div className="panel-heading"><div><p className="eyebrow">KONTEN MANUAL</p><h2>Buat review mingguan</h2><p className="muted small-note">Isi lima pilihan film, drama, atau musik. Rating tertinggi otomatis menjadi nomor 1. Hasilnya satu carousel terpadu: cover lalu lima kartu rekomendasi.</p></div><span className="format-tag carousel">PopBeez · 6 slide</span></div>
-        <form className="manual-review-form" onSubmit={submitManualReview}>
+        <div className="panel-heading"><div><p className="eyebrow">SEGMEN · {reviewMediaType === "DRAMA" ? "RATING DRAMA TOP 5" : reviewMediaType === "FILM" ? "RATING FILM TOP 5" : "RATING MUSIK TOP 5"}</p><h2>Buat carousel rekomendasi</h2><p className="muted small-note">Isi lima pilihan dengan rating dan sumber faktanya. Urutan tertinggi jadi nomor 1. Lihat keenam slide sebelum menekan tombol terbit.</p></div><span className="format-tag carousel">Pilar list · Carousel</span></div>
+        {!data?.popbeezEditorialSchemaReady && <p className="notice error-notice">Preview-then-publish belum siap. Jalankan migrasi <code>drizzle/0019_popbeez_segments_bio_drafts.sql</code> di Neon.</p>}
+        <form className="manual-review-form" onSubmit={(event) => void previewManualReview(event)}>
           <div className="form-grid review-heading-grid">
             <label className="full-field">Judul posting<input value={reviewHeadline} onChange={(event) => setReviewHeadline(event.target.value)} required minLength={5} maxLength={100} placeholder="Contoh: 5 Drama Rating Tertinggi Minggu Ini" /></label>
             <label>Jenis rekomendasi<select value={reviewMediaType} onChange={(event) => setReviewMediaType(event.target.value as ReviewMediaType)}><option value="FILM">Film</option><option value="DRAMA">Drama</option><option value="MUSIK">Musik</option></select></label>
           </div>
           <div className="manual-review-items">
             {reviewItems.map((item, index) => <fieldset className="manual-review-item" key={index}>
-              <legend>Judul kandidat {index + 1} <span>(urutan akhir ditentukan rating)</span></legend>
+              <legend>Pilihan {index + 1} <span>(urutan akhir ditentukan rating)</span></legend>
               <div className="form-grid">
-                <label className="full-field">Judul film / drama / musik<input value={item.title} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, title: event.target.value } : entry))} required maxLength={120} placeholder="Nama judul" /></label>
+                <label className="full-field">Judul film / drama<input value={item.title} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, title: event.target.value } : entry))} required maxLength={120} placeholder="Nama judul" /></label>
                 <label>Rating (0–10)<input type="number" value={item.rating} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, rating: event.target.value } : entry))} required min="0" max="10" step="0.1" placeholder="8.7" /></label>
                 <label>Genre<input value={item.genre} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, genre: event.target.value } : entry))} required maxLength={100} placeholder="Romansa, komedi" /></label>
-                <label className="full-field">Link gambar (HTTPS)<input type="url" value={item.imageUrl} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, imageUrl: event.target.value } : entry))} required placeholder="https://.../poster.jpg" /></label>
-                <label className="full-field">Kenapa wajib nonton? (opsional)<input value={item.reason} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, reason: event.target.value } : entry))} maxLength={240} placeholder="Satu kalimat tentang daya tariknya" /></label>
+                <label className="full-field">Link poster (HTTPS)<input type="url" value={item.imageUrl} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, imageUrl: event.target.value } : entry))} required placeholder="https://.../poster.jpg" /></label>
+                <label className="full-field">Sumber rating/fakta (HTTPS)<input type="url" value={item.sourceUrl} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, sourceUrl: event.target.value } : entry))} required placeholder="https://sumber-asli..." /></label>
+                <label className="full-field">Kenapa wajib nonton? (opsional)<input value={item.reason} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, reason: event.target.value } : entry))} maxLength={240} placeholder="Alasan berbasis informasi yang sudah dicek" /></label>
                 <label className="full-field">Cocok untuk siapa? (opsional)<input value={item.suitableFor} onChange={(event) => setReviewItems((current) => current.map((entry, itemIndex) => itemIndex === index ? { ...entry, suitableFor: event.target.value } : entry))} maxLength={160} placeholder="Penonton yang suka tontonan ringan" /></label>
               </div>
             </fieldset>)}
           </div>
-          <button type="submit" className="primary-button" disabled={busy}>{busy ? "Menyusun carousel…" : "Terbitkan review"}</button>
-          <p className="muted small-note">Pastikan kamu memiliki izin menggunakan tautan gambar. Caption review tidak memuat tautan; tautan follow ditaruh di komentar pertama. Rating dan urutan berasal dari data yang kamu isi. Jika review perlu diperbaiki setelah terbit, hapus dulu post lama di Facebook/Buffer, lalu terbitkan ulang sekali. Jangan menerbitkan dua kali tanpa menghapus yang lama supaya tidak ada duplikat.</p>
+          <button type="submit" className="secondary-button" disabled={busy || !data?.popbeezEditorialSchemaReady}>{busy ? "Menyusun pratinjau…" : "Pratinjau enam slide"}</button>
+          <p className="muted small-note">Saat Facebook menerbitkan langsung, sumber masuk komentar pertama; untuk antrean Buffer dan salinan Instagram, tautan sumber disertakan di caption. Pratinjau berlaku 24 jam dan hanya bisa dipakai sekali.</p>
         </form>
+        {activeReviewPreview && <div className="editorial-preview-card">
+          <div className="form-title"><strong>{activeReviewPreview.title} · pratinjau lengkap</strong><span>{activeReviewPreview.images.length} slide · berlaku sampai {formatDate(activeReviewPreview.expiresAt)}</span></div>
+          <div className="editorial-preview-grid six-slides">{activeReviewPreview.images.map((image, index) => <figure key={`${activeReviewPreview.draftId}-${index}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={image} alt={`Pratinjau Rating Top 5 slide ${index + 1}`} /><figcaption>Slide {index + 1}</figcaption>
+          </figure>)}</div>
+          <button type="button" className="primary-button" disabled={busy} onClick={() => void publishManualReview()}>Terbitkan versi yang dipratinjau</button>
+        </div>}
+      </section>
+      )}
+
+      {activeTab === "artistBio" && (
+      <section className="panel manual-review-panel artist-bio-panel">
+        <div className="panel-heading"><div><p className="eyebrow">SEGMEN · ARTIS BIO</p><h2>Kenalan lewat fakta</h2><p className="muted small-note">Cukup isi nama artis dan satu fakta beserta sumber serta foto. Slide tambahan bisa ditambahkan bila ada; satu slide menjadi foto tunggal, beberapa slide menjadi carousel. Tidak ada biodata otomatis yang dikarang.</p></div><span className="format-tag carousel">1–4 foto</span></div>
+        {!data?.popbeezEditorialSchemaReady && <p className="notice error-notice">Preview-then-publish belum siap. Jalankan migrasi <code>drizzle/0019_popbeez_segments_bio_drafts.sql</code> di Neon.</p>}
+        <form className="manual-review-form" onSubmit={(event) => void previewArtistBio(event)}>
+          <label className="full-field">Nama artis<input value={artistBioName} onChange={(event) => setArtistBioName(event.target.value)} required minLength={2} maxLength={50} placeholder="Nama sesuai sumber" /></label>
+          <div className="manual-review-items artist-bio-facts">
+            {artistBioFacts.map((item, index) => <fieldset className="manual-review-item" key={index}>
+              <legend>Fakta &amp; foto {index + 1} · {index === 0 ? "wajib" : "opsional"}</legend>
+              {index > 0 && <button type="button" className="secondary-button artist-bio-remove" disabled={busy} onClick={() => setArtistBioFacts((current) => current.filter((_, factIndex) => factIndex !== index))}>Hapus slide opsional</button>}
+              <div className="form-grid">
+                <label className="full-field">Fakta terverifikasi<input value={item.fact} onChange={(event) => setArtistBioFacts((current) => current.map((entry, factIndex) => factIndex === index ? { ...entry, fact: event.target.value } : entry))} required minLength={12} maxLength={140} placeholder="Satu fakta ringkas yang bisa dicek di tautan sumber" /></label>
+                <label className="full-field">Sumber fakta (HTTPS)<input type="url" value={item.sourceUrl} onChange={(event) => setArtistBioFacts((current) => current.map((entry, factIndex) => factIndex === index ? { ...entry, sourceUrl: event.target.value } : entry))} required placeholder="https://sumber-asli..." /></label>
+                <label className="full-field">Foto (HTTPS)<input type="url" value={item.imageUrl} onChange={(event) => setArtistBioFacts((current) => current.map((entry, factIndex) => factIndex === index ? { ...entry, imageUrl: event.target.value } : entry))} required placeholder="https://.../foto.jpg" /></label>
+              </div>
+            </fieldset>)}
+          </div>
+          <div className="artist-bio-actions">
+            {artistBioFacts.length < ARTIST_BIO_MAX_FACTS && <button type="button" className="secondary-button" disabled={busy} onClick={() => setArtistBioFacts((current) => current.length < ARTIST_BIO_MAX_FACTS ? [...current, blankArtistBioFact()] : current)}>+ Tambah fakta/foto opsional</button>}
+            <button type="submit" className="secondary-button" disabled={busy || !data?.popbeezEditorialSchemaReady}>{busy ? "Menyusun pratinjau…" : `Pratinjau ${artistBioFacts.length} slide`}</button>
+          </div>
+          <p className="muted small-note">Minimal satu fakta wajib lengkap dengan sumber dan foto. Slide 2–4 opsional; jika ditambahkan, lengkapi semua kolomnya. Fakta ditulis redaksi dari sumber yang disertakan dan harus diverifikasi sebelum terbit.</p>
+        </form>
+        {activeArtistBioPreview && <div className="editorial-preview-card">
+          <div className="form-title"><strong>{activeArtistBioPreview.title} · pratinjau {activeArtistBioPreview.images.length === 1 ? "foto" : "carousel"}</strong><span>{activeArtistBioPreview.images.length} foto · berlaku sampai {formatDate(activeArtistBioPreview.expiresAt)}</span></div>
+          <div className="editorial-preview-grid artist-bio-slides">{activeArtistBioPreview.images.map((image, index) => <figure key={`${activeArtistBioPreview.draftId}-${index}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={image} alt={`Pratinjau Artis Bio foto ${index + 1}`} /><figcaption>Fakta {index + 1}</figcaption>
+          </figure>)}</div>
+          <button type="button" className="primary-button" disabled={busy} onClick={() => void publishArtistBio()}>Terbitkan versi yang dipratinjau</button>
+        </div>}
       </section>
       )}
 
