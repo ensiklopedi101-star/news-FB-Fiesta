@@ -18,7 +18,7 @@ export function isKnownAggregatorBrandImage(raw: string | null | undefined): boo
   }
 }
 
-export function isSafePublicImageUrl(raw: string | null | undefined): raw is string {
+export function isSafePublicHttpsUrl(raw: string | null | undefined): raw is string {
   if (!raw) return false;
   try {
     const url = new URL(raw);
@@ -41,4 +41,9 @@ export function isSafePublicImageUrl(raw: string | null | undefined): raw is str
   } catch {
     return false;
   }
+}
+
+/** The same public HTTPS/host safety check for evidence pages that are not images. */
+export function isSafePublicImageUrl(raw: string | null | undefined): raw is string {
+  return isSafePublicHttpsUrl(raw);
 }
