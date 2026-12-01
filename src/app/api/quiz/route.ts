@@ -1,4 +1,3 @@
-import { quizDifficulties, isCurrentQuizDraft } from "@/lib/quiz-customization";
 import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
@@ -177,7 +176,6 @@ async function handleScheduled(request: NextRequest, forced: boolean) {
   const db = getDb();
   const editions = await db.select({
     id: quizEditions.id,
-    status: quizEditions.status,
     posterKeys: quizEditions.posterKeys,
     facebookPostId: quizEditions.facebookPostId,
     errorMessage: quizEditions.errorMessage,

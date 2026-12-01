@@ -7,10 +7,13 @@ import {
   AI_MODEL_DISCOVERY_TIMEOUT_MS,
   getProviderAttemptTimeoutMs,
 } from "@/lib/ai-budget";
+import { callCohereRawJson } from "@/lib/cohere";
 import { PILLARS, type Pillar } from "@/lib/pillars";
 import { VOICE_STYLE_GUIDE, type EditorialVoice } from "@/lib/editorial-voices";
 import { safeProviderError } from "@/lib/ai-error";
 import {
+  COHERE_DEFAULT_ROUNDUP_MAX_TOKENS,
+  COHERE_DEFAULT_SINGLE_MAX_TOKENS,
   GEMINI_DEFAULT_ROUNDUP_MAX_TOKENS,
   GEMINI_DEFAULT_SINGLE_MAX_TOKENS,
   GROQ_DEFAULT_ROUNDUP_MAX_TOKENS,
@@ -18,6 +21,7 @@ import {
   OPENROUTER_DEFAULT_ROUNDUP_MAX_TOKENS,
   OPENROUTER_DEFAULT_SINGLE_MAX_TOKENS,
   parseGroqOtpmSafeTokens,
+  rankCohereModels,
   rankGeminiModels,
   rankGroqModels,
   rankOpenRouterFreeModels,
@@ -53,7 +57,7 @@ const roundupResponseSchema = {
   required: ["title", "take", "narration", "question", "roundupTitles", "roundupSummaries", "hashtags"],
 } as const;
 
-export type AiProviderName = "Groq" | "Gemini" | "Gemini cadangan" | "OpenRouter Free";
+export type AiProviderName = "Groq" | "Cohere" | "Gemini" | "Gemini cadangan" | "OpenRouter Free";
 
 export type AiProviderAttempt = {
   provider: AiProviderName;
@@ -85,6 +89,12 @@ const MAX_MODELS_PER_PROVIDER = 3;
 const MODEL_CACHE_TTL_MS = 10 * 60 * 1000;
 
 const GROQ_FALLBACK_MODELS = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
+const COHERE_FALLBACK_MODELS = [
+  "command-r7b-12-2024",
+  "command-a-03-2025",
+  "command-r-plus-08-2024",
+  "command-r-08-2024",
+];
 const GEMINI_FALLBACK_MODELS = ["gemini-2.5-flash-lite", "gemini-2.5-flash"];
 const OPENROUTER_FALLBACK_MODELS = [
   "meta-llama/llama-3.3-70b-instruct:free",
@@ -101,11 +111,13 @@ function keyFingerprint(prefix: string, apiKey: string): string {
 }
 
 type AvailableModels = { data?: Array<{ id?: string }> };
+type CohereModels = { models?: Array<{ name?: string; endpoints?: string[]; default_endpoints?: string[] }> };
 type GeminiModels = { models?: Array<{ name?: string; supportedGenerationMethods?: string[] }> };
 
 export function hasAnyAiProviderConfigured(): boolean {
   return Boolean(
     process.env.GROQ_API_KEY?.trim()
+      || process.env.COHERE_API_KEY?.trim()
       || process.env.GEMINI_API_KEY?.trim()
       || process.env.GEMINI_API_KEY_FALLBACK?.trim()
       || process.env.OPENROUTER_API_KEY?.trim(),
@@ -140,6 +152,45 @@ async function selectGroqModel(apiKey: string, timeoutMs: number): Promise<strin
       [...(preferred ? [preferred] : []), ...GROQ_FALLBACK_MODELS],
       preferred,
     ).filter((id) => !unavailableModels.has(`groq:${id}`));
+  }
+}
+
+async function selectCohereModel(apiKey: string, timeoutMs: number): Promise<string[]> {
+  const preferred = process.env.COHERE_MODEL?.trim();
+  const cacheKey = keyFingerprint("cohere", apiKey);
+  const now = Date.now();
+  const cached = modelDiscoveryCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.models.filter((id) => !unavailableModels.has(`cohere:${id}`));
+  }
+
+  try {
+    const response = await fetch("https://api.cohere.com/v1/models?endpoint=chat", {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`Cohere model list HTTP ${response.status}.`);
+    const result = (await response.json()) as CohereModels;
+    const availableNames = (result.models ?? [])
+      .filter((model) => {
+        const endpoints = [...(model.endpoints ?? []), ...(model.default_endpoints ?? [])];
+        return endpoints.length === 0 || endpoints.includes("chat");
+      })
+      .map((model) => model.name?.trim() ?? "")
+      .filter(Boolean);
+    const ranked = rankCohereModels(availableNames, preferred);
+    const models = ranked.length > 0 ? ranked : rankCohereModels(COHERE_FALLBACK_MODELS, preferred);
+    modelDiscoveryCache.set(cacheKey, { models, expiresAt: now + MODEL_CACHE_TTL_MS });
+    return models.filter((id) => !unavailableModels.has(`cohere:${id}`));
+  } catch {
+    return rankCohereModels(
+      [...(preferred ? [preferred] : []), ...COHERE_FALLBACK_MODELS],
+      preferred,
+    ).filter((id) => !unavailableModels.has(`cohere:${id}`));
   }
 }
 
@@ -420,6 +471,7 @@ export async function runStructuredAiTask<T>(options: {
   budgetMs?: number;
   temperature?: number;
   groqMaxTokens: number;
+  cohereMaxTokens?: number;
   geminiMaxTokens: number;
   openRouterMaxTokens: number;
   geminiSchema?: Record<string, unknown>;
@@ -432,12 +484,13 @@ export async function runStructuredAiTask<T>(options: {
   attempts: AiProviderAttempt[];
 }> {
   const groqKey = process.env.GROQ_API_KEY?.trim();
+  const cohereKey = process.env.COHERE_API_KEY?.trim();
   const primaryKey = process.env.GEMINI_API_KEY?.trim();
   const fallbackKey = process.env.GEMINI_API_KEY_FALLBACK?.trim();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
-  const configuredKeys = [groqKey, primaryKey, fallbackKey, openRouterKey].filter((key): key is string => Boolean(key));
+  const configuredKeys = [groqKey, cohereKey, primaryKey, fallbackKey, openRouterKey].filter((key): key is string => Boolean(key));
   if (configuredKeys.length === 0) {
-    throw new Error("Atur minimal GROQ_API_KEY, GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK, atau OPENROUTER_API_KEY.");
+    throw new Error("Atur minimal GROQ_API_KEY, COHERE_API_KEY, GEMINI_API_KEY, GEMINI_API_KEY_FALLBACK, atau OPENROUTER_API_KEY.");
   }
 
   const attempts: AiProviderAttempt[] = [];
@@ -447,6 +500,7 @@ export async function runStructuredAiTask<T>(options: {
   const geminiProviders: Array<{ provider: "Gemini" | "Gemini cadangan"; key: string }> = [];
   if (primaryKey) geminiProviders.push({ provider: "Gemini", key: primaryKey });
   if (fallbackKey && fallbackKey !== primaryKey) geminiProviders.push({ provider: "Gemini cadangan", key: fallbackKey });
+  const cohereProviderCount = Number(Boolean(cohereKey));
   const openRouterProviderCount = Number(Boolean(openRouterKey));
   const providerTimeout = (downstreamProviderCount: number) => getProviderAttemptTimeoutMs(
     deadline - Date.now(),
@@ -494,7 +548,7 @@ export async function runStructuredAiTask<T>(options: {
   }
 
   if (groqKey) {
-    const downstreamProviderCount = geminiProviders.length + openRouterProviderCount;
+    const downstreamProviderCount = cohereProviderCount + geminiProviders.length + openRouterProviderCount;
     const discoveryTimeoutMs = providerTimeout(downstreamProviderCount);
     const models = discoveryTimeoutMs > AI_MIN_PROVIDER_BUDGET_MS
       ? (await selectGroqModel(groqKey, Math.min(AI_MODEL_DISCOVERY_TIMEOUT_MS, discoveryTimeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER)
@@ -518,6 +572,47 @@ export async function runStructuredAiTask<T>(options: {
         error: discoveryTimeoutMs <= AI_MIN_PROVIDER_BUDGET_MS
           ? "Batas waktu total AI sudah habis atau dicadangkan untuk fallback."
           : "Tidak ada model teks Groq yang cocok tersedia untuk akun ini.",
+      });
+    }
+  }
+
+  if (cohereKey) {
+    const downstreamProviderCount = geminiProviders.length + openRouterProviderCount;
+    const discoveryTimeoutMs = providerTimeout(downstreamProviderCount);
+    const models = discoveryTimeoutMs > AI_MIN_PROVIDER_BUDGET_MS
+      ? (await selectCohereModel(cohereKey, Math.min(AI_MODEL_DISCOVERY_TIMEOUT_MS, discoveryTimeoutMs))).slice(0, MAX_MODELS_PER_PROVIDER)
+      : [];
+    for (const model of models) {
+      if (providerTimeout(downstreamProviderCount) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
+      const result = await tryProvider("Cohere", model, (attemptTimeout) =>
+        callCohereRawJson({
+          apiKey: cohereKey,
+          model,
+          systemPrompt: options.systemPrompt,
+          prompt: options.prompt,
+          maxTokens: options.cohereMaxTokens ?? options.openRouterMaxTokens,
+          timeoutMs: attemptTimeout,
+          temperature,
+        }),
+        downstreamProviderCount,
+      );
+      if (result) return result;
+      const lastError = attempts.at(-1)?.error || "";
+      if (/Cohere HTTP 404|model (?:not found|does not exist)/i.test(lastError)) {
+        unavailableModels.add(`cohere:${model}`);
+      }
+      if (/HTTP (?:401|403)|unauthorized|permission denied/i.test(lastError)
+        || providerTimeout(downstreamProviderCount) <= AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS) break;
+    }
+    if (models.length === 0) {
+      attempts.push({
+        provider: "Cohere",
+        model: process.env.COHERE_MODEL?.trim() || "otomatis",
+        outcome: "skipped",
+        elapsedMs: 0,
+        error: discoveryTimeoutMs <= AI_MIN_PROVIDER_BUDGET_MS
+          ? "Batas waktu total AI sudah habis atau dicadangkan untuk fallback."
+          : "Tidak ada model Cohere Command yang mendukung chat.",
       });
     }
   }
@@ -703,6 +798,7 @@ export async function writeNewsCopy(input: {
     budgetMs: input.budgetMs,
     temperature: 0.35,
     groqMaxTokens: roundupCount !== undefined ? GROQ_DEFAULT_ROUNDUP_MAX_TOKENS : GROQ_DEFAULT_SINGLE_MAX_TOKENS,
+    cohereMaxTokens: roundupCount !== undefined ? COHERE_DEFAULT_ROUNDUP_MAX_TOKENS : COHERE_DEFAULT_SINGLE_MAX_TOKENS,
     geminiMaxTokens: roundupCount !== undefined ? GEMINI_DEFAULT_ROUNDUP_MAX_TOKENS : GEMINI_DEFAULT_SINGLE_MAX_TOKENS,
     openRouterMaxTokens: roundupCount !== undefined ? OPENROUTER_DEFAULT_ROUNDUP_MAX_TOKENS : OPENROUTER_DEFAULT_SINGLE_MAX_TOKENS,
     geminiSchema: roundupCount !== undefined ? roundupResponseSchema : singleResponseSchema,

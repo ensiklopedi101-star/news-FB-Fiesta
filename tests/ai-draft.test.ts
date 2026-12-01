@@ -2,8 +2,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   extractJsonText,
+  COHERE_DEFAULT_ROUNDUP_MAX_TOKENS,
+  COHERE_DEFAULT_SINGLE_MAX_TOKENS,
   GROQ_DEFAULT_ROUNDUP_MAX_TOKENS,
   parseGroqOtpmSafeTokens,
+  rankCohereModels,
   rankGeminiModels,
   rankGroqModels,
   rankOpenRouterFreeModels,
@@ -22,6 +25,27 @@ test("Groq default roundup max_tokens fits under 1000 OTPM and OTPM parser downs
     "Rate limit reached on output tokens per minute (OTPM): Limit 1000, Used 244, Requested 850. Please try again in 5.64s.";
   assert.equal(parseGroqOtpmSafeTokens(productionRateLimit), 676);
   assert.equal(parseGroqOtpmSafeTokens("Rate limit reached for RPM"), null);
+});
+
+test("Cohere model ranking honors a valid preference, favors compact Command chat models, and excludes non-chat endpoints", () => {
+  assert.equal(COHERE_DEFAULT_ROUNDUP_MAX_TOKENS, 1_300);
+  assert.equal(COHERE_DEFAULT_SINGLE_MAX_TOKENS, 900);
+  const ranked = rankCohereModels([
+    "command-a-03-2025",
+    "command-r-plus-08-2024",
+    "command-r-08-2024",
+    "command-r7b-12-2024",
+    "embed-english-v3.0",
+    "command-rerank-08-2024",
+    "command-a-nightly",
+  ], "command-a-03-2025");
+  assert.deepEqual(ranked, [
+    "command-a-03-2025",
+    "command-r7b-12-2024",
+    "command-r-plus-08-2024",
+    "command-r-08-2024",
+  ]);
+  assert.deepEqual(rankCohereModels(["embed-english-v3.0", "rerank-english-v3.0"]), []);
 });
 
 test("rankGeminiModels prioritizes Gemini 3.x flash-lite/flash ahead of legacy 2.5 and drops 2.0/non-text models", () => {
@@ -168,6 +192,42 @@ test("validateAndRepairDraft trims one trailing extra roundup summary but reject
     () => validateAndRepairDraft(JSON.stringify({ ...draft, roundupSummaries: summaries.slice(0, 3) }), input),
     /roundupSummaries berisi 3 dari 4 item/,
   );
+});
+
+test("validateAndRepairDraft accepts Indonesian roundup titles with English proper nouns and borrowed terms", () => {
+  const roundupTitles = [
+    "Klub Live Hongdae Dikejar Inspeksi Ketat Regulasi",
+    "Drama Final Table Selesai, Saatnya Beezers Beri Rating",
+    "Penyanyi Nara Siapkan Album Baru Minggu Depan",
+    "Festival Musik Tambah Panggung Usai Tiket Ludes",
+  ];
+  const raw = JSON.stringify({
+    title: "Kabar Hiburan dan Musik Pekan Ini",
+    roundupTitles,
+    roundupSummaries: [
+      "Petugas menyasar klub live di Hongdae dalam pemeriksaan yang menyoroti kepatuhan terhadap aturan operasional.",
+      "Drama Final Table menutup penayangan dan membuka ruang bagi Beezers untuk memberi penilaian atas cerita akhirnya.",
+      "Nara menyiapkan album baru yang akan hadir pekan depan, menambah satu proyek musik dalam jadwal terdekat.",
+      "Festival musik menambah satu panggung setelah tiket gelombang awal habis terjual, sementara daftar penampil berikutnya masih dinanti.",
+    ],
+    take: "Dua kabar ini sama-sama mengajak penonton menilai karya dan persiapan acara, tetapi konteksnya tetap berbeda.",
+    question: "Beezers, kabar mana yang paling ingin kamu ikuti perkembangannya?",
+    narration: "Beezers, klub di Hongdae menghadapi pemeriksaan regulasi, sementara drama Final Table menutup ceritanya dan mengundang penonton memberi rating. Di sisi musik, Nara bersiap merilis album dan sebuah festival menambah panggung setelah tiket awal ludes.",
+    hashtags: ["#PopBeezRoundup", "#Hongdae", "#FinalTable", "#Nara", "#Musik", "#Festival"],
+  });
+
+  const result = validateAndRepairDraft(raw, {
+    roundupCount: 4,
+    category: "Hiburan",
+    originalTitles: [
+      "Hongdae live club faces strict regulatory inspection",
+      "Final Table drama ends, time for Beezers to rate it",
+      "Singer Nara prepares new album next week",
+      "Music festival adds another stage after tickets sell out",
+    ],
+  });
+
+  assert.deepEqual(result.roundupTitles, roundupTitles);
 });
 
 test("validateAndRepairDraft pinpoints English roundup headlines with an explicit field error", () => {
