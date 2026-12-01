@@ -26,5 +26,5 @@ test("health route is a declarative adapter with no orphaned executable statemen
 test("health entry point does not retain the legacy mutating schema/bootstrap path", () => {
   assert.doesNotMatch(source, /ensureContentManagerTables|\.insert\s*\(|\.update\s*\(|\.delete\s*\(/);
   assert.match(source, /readHealthSnapshot\(getDb\(\{ signal \}\)\)/);
-  for (const flag of ["openRouter", "facebookEntertainment", "hivecompApi"]) assert.match(source, new RegExp(`${flag}:`));
+  for (const flag of ["cohere", "openRouter", "facebookEntertainment", "hivecompApi"]) assert.match(source, new RegExp(`${flag}:`));
 });

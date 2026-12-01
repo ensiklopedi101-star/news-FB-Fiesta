@@ -1,6 +1,5 @@
 "use client";
 
-import { QuizEditor } from "@/components/quiz-editor";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { facebookPostUrl, isLivePost, splitArticleSections } from "@/lib/article-sections";
 import { PILLARS, classifyPillar } from "@/lib/pillars";
@@ -217,7 +216,7 @@ type DashboardData = {
   diagnostics?: SystemDiagnostics | null;
   readyToPublish: boolean;
   integrations: Record<string, boolean>;
-  aiModels: { groq: string; gemini: string; openRouter: string };
+  aiModels: { groq: string; cohere: string; gemini: string; openRouter: string };
   contentManager: ContentManagerOverview | null;
   popbeezEditorialSchemaReady: boolean;
   schedule: { maxPerDay: number; maxPerHour: number; minimumGapMinutes: number; harvestEveryHours: number; maxArticlesPerHarvest: number };
@@ -252,6 +251,7 @@ const integrationLabels: Record<string, string> = {
   contentManagerSchema: "Memori Content Manager di Neon",
   feeds: "RSS aktif",
   groq: "Groq AI (utama)",
+  cohere: "Cohere AI (fallback Groq)",
   gemini: "Gemini AI (cadangan)",
   openRouter: "OpenRouter Free (cadangan)",
   bufferApi: "Buffer API key",
@@ -1148,7 +1148,7 @@ export default function Dashboard() {
     <main className="dashboard-shell">
       <header className="dashboard-header">
         <div className="brand-mark">N</div>
-        <div className="header-title"><strong>News FB Fiesta v3.0</strong><span>Smart Content Manager · Multi-Free-AI</span></div>
+        <div className="header-title"><strong>News FB Fiesta v3.0</strong><span>Smart Content Manager · Multi-Provider AI</span></div>
         <div className="header-right"><span className={canPublish ? "system-pill ready" : "system-pill pending"}>{canPublish ? "SIAP PUBLIKASI" : "SETUP BELUM LENGKAP"}</span><button className="quiet-button" onClick={() => { setAuthenticated(false); setData(null); setContentManagerDraft(null); setContentManagerSimulation(null); setSystemDiagnostics(null); setSecret(""); }}>Keluar</button></div>
       </header>
 
@@ -1350,7 +1350,7 @@ export default function Dashboard() {
             <small>{decision.provider ?? "tanpa provider"}{decision.model ? ` · ${decision.model}` : ""} · {decision.selectedIds.length} terpilih · {decision.duplicateIds.length} duplikat · {decision.recommendedVoice ?? "nada otomatis"}</small>
           </article>)}</div> : <p className="empty-state compact-empty">Belum ada keputusan tersimpan. Jalankan simulasi untuk menguji agent, atau tunggu edisi berikutnya.</p>}
         </div>
-        <p className="muted small-note">Jika tabel belum tersedia, sistem mencoba membuatnya otomatis. Migrasi terkontrol: <code>drizzle/0017_content_manager.sql</code>. Kunci AI tidak disimpan di sini; router menggunakan Groq → Gemini → Gemini cadangan → OpenRouter Free.</p>
+        <p className="muted small-note">Jika tabel belum tersedia, sistem mencoba membuatnya otomatis. Migrasi terkontrol: <code>drizzle/0017_content_manager.sql</code>. Kunci AI tidak disimpan di sini; router menggunakan Groq → Cohere → Gemini → Gemini cadangan → OpenRouter Free.</p>
       </section>
       )}
 
@@ -1536,8 +1536,9 @@ export default function Dashboard() {
       <section className="panel readiness-panel setup-panel">
         <div className="panel-heading"><div><p className="eyebrow">PANDUAN SETUP API</p><h2>Hubungkan AI dan Buffer</h2></div><a className="feed-url" href="https://vercel.com/dashboard" target="_blank" rel="noreferrer">Buka Vercel ↗</a></div>
         <div className="setup-grid">
-          <article className="setup-card"><span className={checks.groq ? "check-dot good" : "check-dot"} /><div><strong>Groq AI (utama)</strong><p>Model aktif: <code>{data?.aiModels.groq || "llama-3.3-70b-versatile"}</code>. Jika model tak tersedia atau key tak berizin, aplikasi beralih ke Gemini.</p></div><b>{checks.groq ? "Key tersedia" : "Opsional"}</b></article>
-          <article className="setup-card"><span className={checks.gemini ? "check-dot good" : "check-dot"} /><div><strong>Gemini AI (cadangan)</strong><p>Model aktif: <code>{data?.aiModels.gemini || "otomatis"}</code>. Key cadangan dicoba jika Gemini utama gagal.</p></div><b>{checks.gemini ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.groq ? "check-dot good" : "check-dot"} /><div><strong>Groq AI (utama)</strong><p>Model aktif: <code>{data?.aiModels.groq || "llama-3.3-70b-versatile"}</code>. Jika model tak tersedia atau key tak berizin, aplikasi beralih ke Cohere.</p></div><b>{checks.groq ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.cohere ? "check-dot good" : "check-dot"} /><div><strong>Cohere AI (fallback Groq)</strong><p>Atur <code>COHERE_API_KEY</code> di Vercel. Model aktif: <code>{data?.aiModels.cohere || "Command chat otomatis"}</code>; <code>COHERE_MODEL</code> opsional. Pemakaian mengikuti kuota/kredit atau paket akun Cohere.</p></div><b>{checks.cohere ? "Key tersedia" : "Opsional"}</b></article>
+          <article className="setup-card"><span className={checks.gemini ? "check-dot good" : "check-dot"} /><div><strong>Gemini AI (cadangan)</strong><p>Model aktif: <code>{data?.aiModels.gemini || "otomatis"}</code>. Dicoba setelah Groq dan Cohere gagal; key cadangan dicoba jika Gemini utama gagal.</p></div><b>{checks.gemini ? "Key tersedia" : "Opsional"}</b></article>
           <article className="setup-card"><span className={checks.openRouter ? "check-dot good" : "check-dot"} /><div><strong>OpenRouter Free (cadangan terakhir)</strong><p>Atur <code>OPENROUTER_API_KEY</code> opsional di Vercel. Model disaring agar hanya memakai <code>:free</code> / <code>openrouter/free</code>; pilihan saat ini: <code>{data?.aiModels.openRouter || "otomatis"}</code>.</p></div><b>{checks.openRouter ? "Key tersedia" : "Opsional"}</b></article>
           <article className="setup-card"><span className={checks.bufferApi ? "check-dot good" : "check-dot"} /><div><strong>Buffer API</strong><p>Tambahkan <code>BUFFER_API_KEY</code> dari pengaturan/developer portal Buffer ke Vercel. Aplikasi mengirim post ke antrean Buffer; Buffer yang menerbitkannya pada jadwal channel.</p><a className="feed-url" href="https://developers.buffer.com/" target="_blank" rel="noreferrer">Dokumentasi API Buffer ↗</a></div><b>{checks.bufferApi ? "Tersedia" : "Belum diatur"}</b></article>
           <article className="setup-card"><span className={checks.bufferNews ? "check-dot good" : "check-dot"} /><div><strong>Channel Buffer — Berita</strong><p>Atur <code>BUFFER_NEWS_CHANNEL_ID</code> ke ID channel Facebook Page berita di Buffer.</p></div><b>{checks.bufferNews ? "Tersedia" : "Belum diatur"}</b></article>
@@ -1547,7 +1548,7 @@ export default function Dashboard() {
           <article className="setup-card"><span className="check-dot good" /><div><strong>Landing page — feed otomatis</strong><p>Landing page cukup memanggil <code>GET /api/public/posts?page=entertainment&amp;limit=12</code> (bisa dari mana saja, CORS terbuka). Setiap post yang sudah terbit di Facebook/Instagram langsung muncul di JSON itu. Tidak ada cron atau deploy ulang yang dibutuhkan; cukup satu <code>fetch</code> + <code>setInterval</code> 60 detik di landing page.</p><a className="feed-url" href="/api/public/posts?limit=3" target="_blank" rel="noreferrer">Lihat contoh feed ↗</a></div><b>Aktif</b></article>
           <article className="setup-card"><span className={checks.blobStorage ? "check-dot good" : "check-dot"} /><div><strong>Vercel Blob — gambar artikel</strong><p>Atur <code>BLOB_READ_WRITE_TOKEN</code> agar foto RSS disimpan sebagai URL publik tahan lama. Tanpa token, aplikasi tetap mencoba foto sumber langsung.</p></div><b>{checks.blobStorage ? "Tersedia" : "Belum diatur"}</b></article>
         </div>
-        {(checks.groq || checks.gemini || checks.openRouter) && <div className="diagnostic-actions">
+        {(checks.groq || checks.cohere || checks.gemini || checks.openRouter) && <div className="diagnostic-actions">
           <button type="button" className="secondary-button" disabled={busy} onClick={() => void testAiConnection()}>{busy ? "Memeriksa…" : "Tes koneksi AI (tanpa menerbitkan)"}</button>
           <p className="muted small-note">Tes ini mengirim prompt teknis singkat ke provider aktif dan memakai sedikit kuota API. Tes tidak menyimpan hasil dan tidak mengirim apa pun ke Buffer/Facebook.</p>
         </div>}

@@ -1,7 +1,7 @@
 /** Maximum time spent discovering provider models before falling back to defaults. */
 export const AI_MODEL_DISCOVERY_TIMEOUT_MS = 2_000;
-/** Discovery plus a useful first generation attempt reserved for every downstream provider. */
-export const AI_FALLBACK_RESERVE_MS = 8_000;
+/** Discovery plus a short generation attempt reserved for each downstream provider. */
+export const AI_FALLBACK_RESERVE_MS = 5_000;
 /** Do not start a model generation attempt if this little time remains for it. */
 export const AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS = 1_500;
 export const AI_MIN_PROVIDER_BUDGET_MS = AI_MODEL_DISCOVERY_TIMEOUT_MS + AI_MIN_PROVIDER_ATTEMPT_TIMEOUT_MS;

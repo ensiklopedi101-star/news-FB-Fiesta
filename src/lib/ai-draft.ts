@@ -20,6 +20,8 @@ export const GROQ_DEFAULT_ROUNDUP_MAX_TOKENS = 850;
 export const GROQ_DEFAULT_SINGLE_MAX_TOKENS = 700;
 export const GEMINI_DEFAULT_ROUNDUP_MAX_TOKENS = 1_300;
 export const GEMINI_DEFAULT_SINGLE_MAX_TOKENS = 900;
+export const COHERE_DEFAULT_ROUNDUP_MAX_TOKENS = 1_300;
+export const COHERE_DEFAULT_SINGLE_MAX_TOKENS = 900;
 export const OPENROUTER_DEFAULT_ROUNDUP_MAX_TOKENS = 1_100;
 export const OPENROUTER_DEFAULT_SINGLE_MAX_TOKENS = 850;
 
@@ -59,6 +61,33 @@ export function rankGroqModels(availableIds: string[], preferred?: string): stri
   const cleanPreferred = preferred?.trim();
   const ordered = [
     ...(cleanPreferred && available.has(cleanPreferred) ? [cleanPreferred] : []),
+    ...candidates,
+  ];
+  return [...new Set(ordered)];
+}
+
+const COHERE_EXCLUDED_MODEL = /(?:embed|rerank|vision|image|audio|experimental|nightly)/i;
+
+function cohereModelPriority(model: string): number {
+  const id = model.toLowerCase();
+  if (/^command-r7b(?:-|$)/.test(id)) return 0;
+  if (/^command-a(?:-|$)/.test(id)) return 1;
+  if (/^command-r-plus(?:-|$)/.test(id)) return 2;
+  if (/^command-r(?:-|$)/.test(id)) return 3;
+  return 4;
+}
+
+/** Selects Cohere chat models only, preferring the compact Command R7B fallback. */
+export function rankCohereModels(availableNames: string[], preferred?: string): string[] {
+  const available = new Set(availableNames.map((name) => name.trim()).filter(Boolean));
+  const candidates = [...available]
+    .filter((name) => /^command-/i.test(name) && !COHERE_EXCLUDED_MODEL.test(name))
+    .sort((left, right) => cohereModelPriority(left) - cohereModelPriority(right));
+  const cleanPreferred = preferred?.trim();
+  const ordered = [
+    ...(cleanPreferred && available.has(cleanPreferred) && /^command-/i.test(cleanPreferred) && !COHERE_EXCLUDED_MODEL.test(cleanPreferred)
+      ? [cleanPreferred]
+      : []),
     ...candidates,
   ];
   return [...new Set(ordered)];

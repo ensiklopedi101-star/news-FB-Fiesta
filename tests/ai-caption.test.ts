@@ -72,6 +72,13 @@ test("guard judul roundup menolak judul RSS bahasa Inggris mentah dan menerima a
   assert.equal(isUntranslatedRoundupHeadline("Album Baru P1Harmony “BLOW UP” Langsung Melesat ke Puncak Billboard", originals[5]), false);
   assert.equal(isUntranslatedRoundupHeadline("“100 Days of Deception” Kuasai Peringkat Drama dan Aktor Paling Ramai Dibahas", originals[6]), false);
   assert.equal(isUntranslatedRoundupHeadline("Jujutsu Kaisen dan SPY x FAMILY Tembus Daftar Bestseller New York Times", originals[7]), false);
+  assert.equal(isUntranslatedRoundupHeadline("Klub Live Hongdae Dikejar Inspeksi Ketat Regulasi"), false);
+  assert.equal(isUntranslatedRoundupHeadline("Klub Live Hongdae Dikejar Inspeksi Ketat Regulasi", "Klub Live Hongdae Dikejar Inspeksi Ketat Regulasi"), false);
+  assert.equal(isUntranslatedRoundupHeadline("Drama Final Table Selesai, Saatnya Beezers Beri Rating"), false);
+  assert.equal(isUntranslatedRoundupHeadline("Drama Final Table Selesai, Saatnya Beezers Beri Rating", "Drama Final Table Selesai, Saatnya Beezers Beri Rating"), false);
+  assert.equal(isUntranslatedRoundupHeadline("The Cast Will Return To The Stage"), true);
+  assert.equal(isUntranslatedRoundupHeadline("Final Table Ends"), true);
+  assert.equal(isUntranslatedRoundupHeadline("Music Festival Adds New Venue Next Week"), true);
   assert.equal(
     isUntranslatedRoundupHeadline("Raisa Gelar Konser Tunggal di Stadion Madya Jakarta", "Raisa Gelar Konser Tunggal di Stadion Madya Jakarta"),
     false,

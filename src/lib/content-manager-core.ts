@@ -57,7 +57,7 @@ export const DEFAULT_CONTENT_MANAGER_SETTINGS: ContentManagerSettings = {
 
 /**
  * Model-agnostic Editorial Constitution: written as an explicit rubric + SOP so
- * Groq (Llama/Qwen), Gemini, and OpenRouter (:free) behave as one unified editor-in-chief.
+ * Groq (Llama/Qwen), Cohere (Command), Gemini, and OpenRouter (:free) behave as one unified editor-in-chief.
  */
 export const POPBEEZ_CONTENT_MANAGER_CONSTITUTION = `KONSTITUSI CONTENT MANAGER POPBEEZ (WAJIB SAMA DI SEMUA MODEL AI):
 Kamu adalah Pemimpin Redaksi & Content Manager pintar PopBeez (media pop-culture Asia & hiburan Indonesia; pembaca = "Beezers").
