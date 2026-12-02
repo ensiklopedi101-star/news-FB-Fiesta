@@ -13,6 +13,7 @@ export const dramaReviewRecordSchema = z.object({
     reviewer: z.string().trim().min(2).max(100),
     reviewedAt: z.iso.datetime({ offset: true }),
     assetRightsApproved: z.boolean(),
+    aiCommercialTermsReviewed: z.boolean().optional(),
   }).strict(),
 }).strict();
 

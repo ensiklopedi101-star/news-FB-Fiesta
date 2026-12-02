@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import type { EditorialAssetUse, EditorialRightsBasis, EditorialRightsStatus } from "@/lib/editorial-evidence";
 import type { DramaReviewSymbol } from "@/lib/drama-review-carousel";
+import { DRAMA_REVIEW_COVER_HOOK_MAX_CHARS } from "@/lib/drama-review-constants";
 
 type ReviewForm = {
   title: string;
@@ -51,8 +52,13 @@ type Preview = {
   draftId: string;
   expiresAt: string;
   title: string;
+  hookRewrite?: { original: string; text: string; model: string };
   images: string[];
-  provenance: Record<string, unknown>;
+  provenance: Record<string, unknown> & {
+    heroVisualSource?: "poster" | "ai_generated_illustration" | "cinematic_vector_illustration";
+    heroModel?: string;
+    commercialTermsReviewRequired?: boolean;
+  };
   rights: RightsDecision;
   publishable: boolean;
   fingerprint: string;
@@ -64,6 +70,7 @@ type ApiResponse = {
   draftId?: string;
   expiresAt?: string;
   title?: string;
+  hookRewrite?: { original: string; text: string; model: string };
   previewImages?: string[];
   provenance?: Record<string, unknown>;
   rights?: RightsDecision;
@@ -118,7 +125,7 @@ function blankReview(): ReviewForm {
     synopsis: "",
     factSourceLabel: "",
     factSourceUrl: "",
-    ratingValue: "7.5",
+    ratingValue: "",
     ratingType: "editorial",
     ratingSourceLabel: "",
     ratingSourceUrl: "",
@@ -178,6 +185,8 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
   const [message, setMessage] = useState("");
   const [humanReviewed, setHumanReviewed] = useState(false);
   const [rightsConfirmed, setRightsConfirmed] = useState(false);
+  const [useAiIllustration, setUseAiIllustration] = useState(false);
+  const [aiTermsConfirmed, setAiTermsConfirmed] = useState(false);
   const [reviewer, setReviewer] = useState("");
 
   const payload = useMemo(() => {
@@ -189,7 +198,7 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
       synopsis: review.synopsis,
       factSourceLabel: review.factSourceLabel,
       factSourceUrl: review.factSourceUrl,
-      ratingValue: Number(review.ratingValue),
+      ...(review.ratingValue.trim() ? { ratingValue: Number(review.ratingValue) } : {}),
       ratingType: review.ratingType,
       highlights: review.highlights,
       analysis: review.analysis,
@@ -229,9 +238,13 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
     }
     return result;
   }, [review, poster]);
-  const fingerprint = JSON.stringify(payload);
+  const fingerprint = JSON.stringify({ payload, useAiIllustration: !poster.enabled && useAiIllustration });
   const activePreview = preview?.fingerprint === fingerprint ? preview : null;
-  const canPublish = Boolean(activePreview?.publishable && humanReviewed && reviewer.trim().length >= 2 && (!poster.enabled || rightsConfirmed));
+  const canPublish = Boolean(activePreview?.publishable
+    && humanReviewed
+    && reviewer.trim().length >= 2
+    && (!poster.enabled || rightsConfirmed)
+    && (!activePreview.provenance.commercialTermsReviewRequired || aiTermsConfirmed));
 
   function updateReview<K extends keyof ReviewForm>(key: K, value: ReviewForm[K]) {
     setReview((current) => ({ ...current, [key]: value }));
@@ -281,14 +294,16 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
     setPreview(null);
     setHumanReviewed(false);
     setRightsConfirmed(false);
+    setAiTermsConfirmed(false);
     try {
       const submittedFingerprint = fingerprint;
-      const result = await requestApi({ action: "preview", review: payload });
+      const result = await requestApi({ action: "preview", review: payload, useAiIllustration: !poster.enabled && useAiIllustration });
       if (!result.draftId || !result.previewImages?.length) throw new Error("Server tidak mengembalikan pratinjau lengkap.");
       setPreview({
         draftId: result.draftId,
         expiresAt: result.expiresAt ?? "",
         title: result.title ?? review.title,
+        ...(result.hookRewrite ? { hookRewrite: result.hookRewrite } : {}),
         images: result.previewImages,
         provenance: result.provenance ?? {},
         rights: result.rights ?? null,
@@ -314,6 +329,7 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
         draftId: activePreview.draftId,
         confirmHumanReviewed: true,
         ...(poster.enabled ? { confirmAssetRights: true } : {}),
+        ...(activePreview.provenance.commercialTermsReviewRequired ? { confirmAiTerms: true } : {}),
         reviewer: reviewer.trim(),
       });
       setMessage(result.detail ?? `Review dikirim ke ${result.provider ?? "jalur publikasi"}${result.mediaFormat ? ` sebagai ${result.mediaFormat}` : ""}.`);
@@ -350,6 +366,7 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
           <label>Jumlah episode (opsional)<input type="number" min={1} max={500} step={1} value={review.episodeCount} onChange={(event) => updateReview("episodeCount", event.target.value)} placeholder="Tidak dicantumkan bila belum pasti" /></label>
           <label>Tanggal/label rilis (opsional)<input maxLength={48} value={review.releaseLabel} onChange={(event) => updateReview("releaseLabel", event.target.value)} placeholder="Contoh: tayang 2026 (verifikasi sumber)" /></label>
           <label className="full-field">Hook cover<input required minLength={8} maxLength={150} value={review.hook} onChange={(event) => updateReview("hook", event.target.value)} placeholder="Sudut pandang orisinal PopBeez, bukan slogan poster" /></label>
+          <p className="muted small-note">Hook di atas {DRAMA_REVIEW_COVER_HOOK_MAX_CHARS} karakter akan dikirim terpisah ke model bahasa untuk usulan ringkasan. Versi asli dan usulan ditampilkan berdampingan; editor wajib memeriksa makna. Jika tak dapat diringkas aman, preview ditolak agar hook bisa diedit manual.</p>
           <label className="full-field">Sinopsis versi PopBeez<textarea required minLength={30} maxLength={360} rows={4} value={review.synopsis} onChange={(event) => updateReview("synopsis", event.target.value)} placeholder="Tulis ulang secara ringkas, akurat, dan dengan kata-kata sendiri." /></label>
           <label>Label sumber fakta<input required minLength={2} maxLength={100} value={review.factSourceLabel} onChange={(event) => updateReview("factSourceLabel", event.target.value)} placeholder="Nama penerbit/sumber resmi" /></label>
           <label>Tautan sumber fakta (HTTPS)<input required type="url" value={review.factSourceUrl} onChange={(event) => updateReview("factSourceUrl", event.target.value)} placeholder="https://..." /></label>
@@ -403,7 +420,8 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
         <div className="drama-review-symbols" aria-label="Pilih hingga tiga simbol visual">
           {SYMBOLS.map((item) => <label key={item.value}><input type="checkbox" checked={review.symbols.includes(item.value)} onChange={() => toggleSymbol(item.value)} disabled={!review.symbols.includes(item.value) && review.symbols.length >= 3} />{item.label}</label>)}
         </div>
-        <p className="muted small-note">Slide informasi dan analisis memakai ilustrasi vektor baru; tidak mengambil cuplikan episode. Simbol hanya memperkuat suasana dan tidak dimaksudkan sebagai klaim tentang adegan.</p>
+        <label className="drama-review-toggle"><input type="checkbox" checked={useAiIllustration} disabled={poster.enabled || busy} onChange={(event) => { setUseAiIllustration(event.target.checked); setPreview(null); setAiTermsConfirmed(false); }} /><span><strong>Gunakan ilustrasi sinematik AI (opsional)</strong><small>Hanya visual asset yang dibuat. Prompt mengirim kategori genre dan suasana terkontrol—bukan judul, sinopsis, hook, rating, poster, atau nama aktor. Jika provider tidak tersedia, renderer memakai ilustrasi vektor orisinal. Opsi ini aktif saat poster cover dimatikan.</small></span></label>
+        <p className="muted small-note">Slide informasi dan analisis memakai komposisi editorial PopBeez; tidak mengambil cuplikan episode. Ilustrasi bukan bukti atau representasi adegan asli dan selalu perlu diperiksa manusia.</p>
       </fieldset>
 
       <fieldset className="drama-review-section">
@@ -437,18 +455,25 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
 
     {activePreview && <div className="drama-review-preview">
       <div className="form-title"><strong>{activePreview.title} · pratinjau review</strong><span>Draf berlaku sampai {dateLabel(activePreview.expiresAt)}</span></div>
+      {activePreview.hookRewrite && <aside className="drama-review-hook-review" role="note">
+        <strong>Hook diringkas otomatis agar muat di cover. Periksa kesetaraan makna sebelum menyetujui.</strong>
+        <p><span>Asli:</span> {activePreview.hookRewrite.original}</p>
+        <p><span>Usulan:</span> {activePreview.hookRewrite.text}</p>
+      </aside>}
       <div className="drama-review-preview-grid">{activePreview.images.map((image, index) => <figure key={`${activePreview.draftId}-${index}`}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={image} alt={`Pratinjau ${["cover", "informasi", "highlight", "analisis", "verdict", "CTA komentar"][index] ?? "slide"} review drama ${index + 1}`} /><figcaption>{index + 1}/6 · {["Cover", "Info & sinopsis", "Alasan menonton", "Analisis", "Verdict", "Komentar"][index]}</figcaption>
       </figure>)}</div>
+      <p className="muted small-note">Visual cover: {activePreview.provenance.heroVisualSource === "poster" ? "poster terlampir" : activePreview.provenance.heroVisualSource === "ai_generated_illustration" ? `ilustrasi AI asset-only${activePreview.provenance.heroModel ? ` · ${activePreview.provenance.heroModel}` : ""}` : "ilustrasi sinematik vektor berbasis genre"}. Teks, logo, dan rating ditambahkan terpisah oleh renderer.</p>
       {activePreview.rights && <div className={activePreview.rights.allowed ? "drama-review-rights-ok" : "drama-review-rights-blocked"}>
         <strong>{activePreview.rights.allowed ? "Catatan hak poster lolos pemeriksaan struktur." : "Poster hanya untuk pratinjau—hak belum lolos."}</strong>
         {!activePreview.rights.allowed && <ul>{activePreview.rights.reasons.map((reason) => <li key={reason}>{reason}</li>)}</ul>}
       </div>}
       {!activePreview.publishable && <p className="drama-review-rights-blocked">Publikasi dikunci sampai seluruh izin poster diverifikasi dan cakupan penggunaan dilengkapi. Tanpa poster, review vektor dapat diterbitkan setelah review manusia.</p>}
       <div className="drama-review-confirmations">
-        <label><input type="checkbox" checked={humanReviewed} onChange={(event) => setHumanReviewed(event.target.checked)} />Saya sudah meninjau fakta, sumber, sinopsis orisinal, dan seluruh enam slide.</label>
+        <label><input type="checkbox" checked={humanReviewed} onChange={(event) => setHumanReviewed(event.target.checked)} />Saya sudah meninjau fakta, sumber, seluruh enam slide, dan memastikan ringkasan hook (jika ada) tidak mengubah makna.</label>
         {poster.enabled && <label><input type="checkbox" checked={rightsConfirmed} onChange={(event) => setRightsConfirmed(event.target.checked)} />Saya sudah memeriksa bukti hak poster serta izinnya untuk kanal/cakupan yang dipilih.</label>}
+        {activePreview.provenance.commercialTermsReviewRequired && <label><input type="checkbox" checked={aiTermsConfirmed} onChange={(event) => setAiTermsConfirmed(event.target.checked)} />Saya sudah meninjau ketentuan komersial provider AI dan memeriksa ilustrasi asset-only ini.</label>}
         <label>Nama/ID editor peninjau<input required minLength={2} maxLength={100} value={reviewer} onChange={(event) => setReviewer(event.target.value)} placeholder="Nama editor yang menyetujui review" /></label>
       </div>
       <button type="button" className="primary-button" disabled={busy || !canPublish} onClick={() => void publishPreview()}>{busy ? "Memproses…" : "Terbitkan review yang sudah ditinjau"}</button>

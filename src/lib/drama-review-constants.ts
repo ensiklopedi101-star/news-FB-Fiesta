@@ -1,0 +1,1 @@
+export const DRAMA_REVIEW_COVER_HOOK_MAX_CHARS = 96;
