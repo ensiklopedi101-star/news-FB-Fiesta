@@ -135,7 +135,7 @@ export const editorialDrafts = pgTable(
   "editorial_drafts",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    kind: text("kind").notNull().$type<"rating_top_5" | "artis_bio" | "tebak_drama">(),
+    kind: text("kind").notNull().$type<"rating_top_5" | "artis_bio" | "tebak_drama" | "drama_review">(),
     status: text("status").notNull().default("previewed").$type<"previewed" | "publishing" | "submitted" | "published" | "outcome_unknown" | "failed" | "expired">(),
     payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
     resultId: uuid("result_id"),

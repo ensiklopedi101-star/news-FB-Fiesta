@@ -77,6 +77,8 @@ export const editorialAssetRightSchema = z.object({
   sourceUrl: publicHttpsUrlSchema.optional(),
   rightsStatus: z.enum(EDITORIAL_RIGHTS_STATUSES).default("unknown"),
   basis: z.enum(EDITORIAL_RIGHTS_BASES).optional(),
+  /** Explicit commercial permission; legacy/missing values fail closed to false. */
+  commercialUseAllowed: z.boolean().default(false),
   permittedUses: z.array(z.enum(EDITORIAL_ASSET_USES)).max(EDITORIAL_ASSET_USES.length).default([]),
   /** Internal proof/document handle; do not store a secret or publish the contract itself. */
   proofReference: z.string().trim().min(1).max(500).optional(),

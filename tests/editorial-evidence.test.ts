@@ -46,6 +46,7 @@ test("evidence bundle round-trips typed claims, reviewed sources, and scoped ass
   assert.equal(parsed.claims[0]?.verification, "verified");
   assert.equal(parsed.sources[0]?.sourceType, "official_primary");
   assert.equal(parsed.assets[0]?.rightsStatus, "cleared");
+  assert.equal(parsed.assets[0]?.commercialUseAllowed, false, "rights clearance must not imply commercial permission");
   assert.deepEqual(parsed.assets[0]?.permittedUses, ["facebook_publish", "blob_storage", "carousel_derivative"]);
 });
 

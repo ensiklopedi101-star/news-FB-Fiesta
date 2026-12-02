@@ -3,6 +3,7 @@ export const CONTENT_SEGMENTS = {
   rating_drama_top_5: { id: "rating_drama_top_5", label: "Rating Drama Top 5" },
   rating_film_top_5: { id: "rating_film_top_5", label: "Rating Film Top 5" },
   rating_music_top_5: { id: "rating_music_top_5", label: "Rating Musik Top 5" },
+  drama_review: { id: "drama_review", label: "Review Drama" },
   tebak_drama: { id: "tebak_drama", label: "Tebak Drama" },
   artis_bio: { id: "artis_bio", label: "Artis Bio" },
   reel: { id: "reel", label: "Reel" },
