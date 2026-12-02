@@ -113,6 +113,7 @@ test("validateAndRepairDraft accepts lean roundup JSON without paragraphs/slideP
 \`\`\`json
 {
   "title": "**Rangkuman Hiburan: Mini Album Luma hingga Panggung Baru PopWave**",
+  "context": "Empat pengumuman ini bergerak dari proyek musik hingga panggung festival, jadi tiap detail memberi gambaran berbeda tentang rencana hiburan mendatang.",
   "roundupTitles": [
     "Grup Fiktif Luma Umumkan Mini Album Lima Lagu",
     "Aktor Raka Perankan Tokoh Utama Serial Misteri Enam Episode",
@@ -150,6 +151,12 @@ test("validateAndRepairDraft accepts lean roundup JSON without paragraphs/slideP
   assert.ok((result.roundupSummaries?.[3]?.length ?? 0) <= 360);
   assert.ok((result.roundupSummaries?.[3]?.length ?? 0) > 240, "ringkasan informatif yang valid tidak lagi dipotong pada batas lama 240 karakter");
   assert.ok(result.caption.includes(result.take), "sudut editorial roundup ikut muncul di caption, bukan hanya disimpan untuk Reel");
+  assert.ok(result.caption.includes("Empat pengumuman ini bergerak"));
+  assert.ok(result.caption.indexOf("Empat pengumuman ini bergerak") < result.caption.indexOf("1. "));
+  assert.ok(result.caption.indexOf(result.take) > result.caption.indexOf("4. "));
+  const roundupTags = result.caption.split(/\n\s*\n/).at(-1)?.split(/\s+/) ?? [];
+  assert.ok(roundupTags.length <= 3);
+  assert.equal(roundupTags[0], "#PopBeezRoundup");
   assert.doesNotMatch(result.caption, /Beezers, ada 4 kabar panas/);
   assert.ok(result.question.length <= 120);
   assert.ok(result.question.endsWith("?"));
@@ -167,7 +174,7 @@ test("editorial single-post draft uses the requested Indonesian caption structur
     cta: "Beezers, hubungan karakter seperti apa yang paling menarik buat kamu ikuti?",
     narration: "Beezers, Nara akan memerankan tokoh utama dalam serial misteri delapan episode yang mulai tayang 12 Juni. Cerita ini mempertemukan dua keluarga dan membawa penyelidikan ke pusat konflik.",
     hashtags: ["#AktorNara", "#SerialMisteri", "#PopBeez", "#HashtagSpam", "#KabarHiburan"],
-  }), { captionFormat: "editorial_single_post", category: "Drama" });
+  }), { category: "Drama" });
 
   const blocks = result.caption.split("\n\n");
   assert.equal(blocks.length, 6);
@@ -205,6 +212,7 @@ test("validateAndRepairDraft trims one trailing extra roundup summary but reject
   ];
   const draft = {
     title: "Album Mini, Serial Misteri, dan Panggung Festival Baru",
+    context: "Empat berita ini datang dari proyek musik, serial, adaptasi, dan festival dengan perkembangan berbeda.",
     roundupTitles: [
       "Grup Luma Siapkan Album Mini Lima Lagu",
       "Aktor Raka Bintangi Serial Misteri Enam Episode",
@@ -242,6 +250,7 @@ test("validateAndRepairDraft accepts Indonesian roundup titles with English prop
   ];
   const raw = JSON.stringify({
     title: "Kabar Hiburan dan Musik Pekan Ini",
+    context: "Empat kabar ini mengajak pembaca melihat perkembangan yang berbeda, dari regulasi tempat hiburan sampai rilisan dan festival musik.",
     roundupTitles,
     roundupSummaries: [
       "Petugas menyasar klub live di Hongdae dalam pemeriksaan yang menyoroti kepatuhan terhadap aturan operasional.",

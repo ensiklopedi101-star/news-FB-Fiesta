@@ -298,6 +298,7 @@ export function validateAndRepairDraft(
 
   const rawQuestion = typeof data.question === "string" ? stripMarkdownBold(data.question) : "";
   const isRoundup = input.roundupCount !== undefined;
+  const captionFormat = input.captionFormat ?? "editorial_single_post";
 
   if (isRoundup) {
     const expected = input.roundupCount!;
@@ -328,6 +329,14 @@ export function validateAndRepairDraft(
       throw new Error("Validasi draf AI gagal: salah satu roundupSummaries terlalu pendek untuk memberi konteks.");
     }
 
+    const rawContext = typeof data.context === "string"
+      ? stripMarkdownBold(data.context.replace(/https?:\/\/\S+/g, ""))
+      : "";
+    if (rawContext.length < 45) {
+      throw new Error("Validasi draf AI gagal: field context roundup kurang memberi konteks.");
+    }
+    const context = normalizeBrand(clampAtBoundary(rawContext, 220));
+
     let question = rawQuestion || `Dari ${expected} kabar ini, mana yang paling bikin kamu antusias?`;
     question = clampAtBoundary(question, 118, "?");
     if (!question.endsWith("?")) question = `${question.replace(/[.!…]+$/g, "").trim()}?`;
@@ -351,17 +360,17 @@ export function validateAndRepairDraft(
     const rawTags = Array.isArray(data.hashtags)
       ? data.hashtags.filter((item): item is string => typeof item === "string")
       : [];
-    const categoryTag = input.category ? `#${input.category.replace(/[^\p{L}\p{N}_]/gu, "")}` : null;
-    const hashtags = uniqueHashtags(
-      ["#PopBeezRoundup", ...rawTags, categoryTag, "#PopBeez", "#UpdateHiburan", "#KabarHiburan", "#InfoHiburan"],
-      6,
-    );
-    if (hashtags.length < 6) {
-      throw new Error(`Validasi draf AI gagal: hanya menghasilkan ${hashtags.length} dari 6 hashtag.`);
+    const topicalHashtags = uniqueHashtags(rawTags, 6)
+      .filter((tag) => !["#popbeez", "#popbeezroundup"].includes(tag.toLocaleLowerCase("id-ID")))
+      .slice(0, 2);
+    if (!topicalHashtags.length) {
+      throw new Error("Validasi draf AI gagal: roundup harus memiliki setidaknya satu hashtag topik yang relevan.");
     }
+    const hashtags = ["#PopBeezRoundup", ...topicalHashtags].slice(0, 3);
 
     const caption = composeRoundupCaption({
       title,
+      context,
       titles: roundupTitles,
       summaries: roundupSummaries,
       take: spokenTake,
@@ -382,7 +391,7 @@ export function validateAndRepairDraft(
     };
   }
 
-  if (input.captionFormat === "editorial_single_post") {
+  if (captionFormat === "editorial_single_post") {
     const editorialTitle = clampAtBoundary(title, 110);
     const cleanField = (value: unknown, field: string, minChars: number, maxChars: number) => {
       const rawValue = typeof value === "string" ? value : "";

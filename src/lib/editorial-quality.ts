@@ -15,13 +15,14 @@ export const EDITORIAL_FORMAT_SLIDE_COUNTS = {
 } as const;
 export type EditorialFormat = keyof typeof EDITORIAL_FORMAT_SLIDE_COUNTS;
 
-/** Draft weights for a dry-run editorial triage score; not a platform/monetization score. */
+/** Version 4 editorial triage weights; not a platform/monetization score. */
 export const EDITORIAL_QUALITY_WEIGHTS = {
-  claimSupport: 30,
-  sourceQuality: 20,
   originality: 25,
-  assetRights: 15,
-  formatAndBrand: 10,
+  factualAccuracy: 25,
+  assetCompliance: 20,
+  visualQuality: 15,
+  audienceValue: 10,
+  languageQuality: 5,
 } as const;
 
 export const EDITORIAL_HUMAN_REVIEW_THRESHOLD = 85;
@@ -53,6 +54,9 @@ export type EditorialQualityFailureCode =
   | "corroboration_missing"
   | "originality_not_assessed"
   | "originality_below_minimum"
+  | "visual_quality_not_assessed"
+  | "audience_value_not_assessed"
+  | "language_quality_not_assessed"
   | "asset_rights_missing"
   | "asset_rights_denied"
   | "asset_rights_expired"
@@ -69,11 +73,29 @@ export type EditorialQualityFailure = {
 };
 
 export type EditorialQualityComponents = {
-  claimSupport: number;
-  sourceQuality: number;
   originality: number;
-  assetRights: number;
-  formatAndBrand: number;
+  factualAccuracy: number;
+  assetCompliance: number;
+  visualQuality: number;
+  audienceValue: number;
+  languageQuality: number;
+};
+
+/** Human-assessed dimensions require a recorded reviewer and review time. */
+/** An editor's anchored 0–100 rating, with who/when metadata for auditability. */
+export type EditorialHumanRating = {
+  score: number;
+  reviewedBy: string;
+  reviewedAt: string;
+};
+
+export type EditorialQualityRatings = {
+  /** Composition, legibility, and visual fit; deterministic layout checks still block separately. */
+  visualQuality: EditorialHumanRating | null;
+  /** Relevance/usefulness to the intended audience, not a prediction of engagement. */
+  audienceValue: EditorialHumanRating | null;
+  /** Clarity, correctness, and naturalness of language. */
+  languageQuality: EditorialHumanRating | null;
 };
 
 export type EditorialQualityRecommendation = "blocked" | "human_review" | "revise" | "hold";
@@ -95,9 +117,11 @@ export type EditorialQualityInput = {
   format: EditorialFormat;
   slideCount: number;
   originality: OriginalityReport | null;
-  /** These are deterministic layout/readability checks or explicit reviewer assertions. */
+  /** Deterministic publish blockers for brand fit and basic preview readability. */
   brandCompliant: boolean;
   readable: boolean;
+  /** Human ratings are separate from deterministic checks and must include reviewer metadata. */
+  editorialRatings: EditorialQualityRatings;
   requiredAssetUses?: readonly EditorialAssetUse[];
   minimumOriginalityScore?: number;
   now?: Date;
@@ -138,7 +162,14 @@ function blockedAssessment(failures: EditorialQualityFailure[]): EditorialQualit
     score: 0,
     maximumScore: 100,
     weights: EDITORIAL_QUALITY_WEIGHTS,
-    components: { claimSupport: 0, sourceQuality: 0, originality: 0, assetRights: 0, formatAndBrand: 0 },
+    components: {
+      originality: 0,
+      factualAccuracy: 0,
+      assetCompliance: 0,
+      visualQuality: 0,
+      audienceValue: 0,
+      languageQuality: 0,
+    },
     criticalFailures: failures,
     recommendation: "blocked",
     eligibleForHumanReview: false,
@@ -241,7 +272,61 @@ function assessAssetFailures(
     }
     clearedCount += 1;
   }
-  return Math.round((clearedCount / assets.length) * EDITORIAL_QUALITY_WEIGHTS.assetRights);
+  return Math.round((clearedCount / assets.length) * EDITORIAL_QUALITY_WEIGHTS.assetCompliance * 100) / 100;
+}
+
+/** Converts a 0–100 dimension rating to its weighted points, keeping two decimals. */
+function weightedPoints(percent: number, maximumPoints: number): number {
+  return Math.round(Math.max(0, Math.min(100, percent)) * maximumPoints) / 100;
+}
+
+/**
+ * Factual accuracy is averaged per claim: an unverified claim earns zero; a verified
+ * claim is weighted by the reliability of its reviewed, cited sources.
+ */
+function factualAccuracyPoints(
+  factClaims: readonly EditorialClaim[],
+  verifiedFacts: readonly EditorialClaim[],
+  sourceById: ReadonlyMap<string, EditorialSource>,
+): number {
+  if (factClaims.length === 0) return 0;
+  const verifiedIds = new Set(verifiedFacts.map((claim) => claim.id));
+  const reliabilityTotal = factClaims.reduce((total, claim) => {
+    if (!verifiedIds.has(claim.id)) return total;
+    const citedSources = claim.sourceIds
+      .map((id) => sourceById.get(id))
+      .filter((source): source is EditorialSource => Boolean(source));
+    if (citedSources.length === 0) return total;
+    const reliability = citedSources.reduce((sum, source) => sum + SOURCE_RELIABILITY[source.sourceType], 0) / citedSources.length;
+    return total + reliability;
+  }, 0);
+  const averageAccuracyPercent = reliabilityTotal / factClaims.length * 100;
+  return weightedPoints(averageAccuracyPercent, EDITORIAL_QUALITY_WEIGHTS.factualAccuracy);
+}
+
+function humanRatingPoints(
+  rating: EditorialHumanRating | null | undefined,
+  maximumPoints: number,
+  failureCode: "visual_quality_not_assessed" | "audience_value_not_assessed" | "language_quality_not_assessed",
+  label: string,
+  now: Date,
+  failures: EditorialQualityFailure[],
+): number {
+  if (
+    !rating
+    || typeof rating.score !== "number"
+    || !Number.isFinite(rating.score)
+    || rating.score < 0
+    || rating.score > 100
+    || typeof rating.reviewedBy !== "string"
+    || !rating.reviewedBy.trim()
+    || typeof rating.reviewedAt !== "string"
+    || !isoTimeIsPresentAndCurrent(rating.reviewedAt, now)
+  ) {
+    addFailure(failures, failureCode, `Penilaian ${label} harus berisi skor 0–100, editor, dan waktu pemeriksaan yang valid.`);
+    return 0;
+  }
+  return weightedPoints(rating.score, maximumPoints);
 }
 
 /**
@@ -269,19 +354,7 @@ export function assessEditorialQuality(input: EditorialQualityInput): EditorialQ
   assessClaimFailures(evidence.claims, sourceById, now, failures);
 
   const verifiedFacts = verifiedFactClaims(factClaims, sourceById, now);
-  const claimSupport = factClaims.length
-    ? Math.round((verifiedFacts.length / factClaims.length) * EDITORIAL_QUALITY_WEIGHTS.claimSupport)
-    : 0;
-
-  const referencedSources = [...new Set(factClaims.flatMap((claim) => claim.sourceIds))]
-    .map((id) => sourceById.get(id))
-    .filter((source): source is EditorialSource => Boolean(source));
-  const sourceQuality = referencedSources.length
-    ? Math.round(referencedSources.reduce((sum, source) => {
-      const reviewed = isSourceReviewed(source, now) && source.sourceType !== "unassessed";
-      return sum + (reviewed ? SOURCE_RELIABILITY[source.sourceType] : 0);
-    }, 0) / referencedSources.length * EDITORIAL_QUALITY_WEIGHTS.sourceQuality)
-    : 0;
+  const factualAccuracy = factualAccuracyPoints(factClaims, verifiedFacts, sourceById);
 
   const report = input.originality;
   const minimumOriginalityScore = Number.isFinite(input.minimumOriginalityScore)
@@ -292,14 +365,14 @@ export function assessEditorialQuality(input: EditorialQualityInput): EditorialQ
     addFailure(failures, "originality_not_assessed", "Belum ada penilaian orisinalitas untuk draf ini.");
   } else {
     const score = Math.max(0, Math.min(100, report.score));
-    originalityScore = Math.round((score / 100) * EDITORIAL_QUALITY_WEIGHTS.originality);
+    originalityScore = weightedPoints(score, EDITORIAL_QUALITY_WEIGHTS.originality);
     if (score < minimumOriginalityScore || report.longestRun >= 8 || !report.signals.noVerbatim) {
       addFailure(failures, "originality_below_minimum", "Draf belum lolos ambang orisinalitas atau masih memuat frasa sumber yang terlalu panjang.");
     }
   }
 
   const requiredUses = input.requiredAssetUses ?? DEFAULT_REQUIRED_ASSET_USES;
-  const assetRights = assessAssetFailures(evidence.assets, requiredUses, now, failures);
+  const assetCompliance = assessAssetFailures(evidence.assets, requiredUses, now, failures);
 
   const expectedSlides = EDITORIAL_FORMAT_SLIDE_COUNTS[input.format];
   const slideCountMatches = Number.isInteger(input.slideCount) && input.slideCount === expectedSlides;
@@ -312,16 +385,42 @@ export function assessEditorialQuality(input: EditorialQualityInput): EditorialQ
   if (!input.readable) {
     addFailure(failures, "visual_not_readable", "Pratinjau belum lolos pemeriksaan keterbacaan.");
   }
-  const formatAndBrand = (slideCountMatches ? 4 : 0) + (input.brandCompliant ? 3 : 0) + (input.readable ? 3 : 0);
+
+  const visualRating = humanRatingPoints(
+    input.editorialRatings?.visualQuality,
+    EDITORIAL_QUALITY_WEIGHTS.visualQuality,
+    "visual_quality_not_assessed",
+    "kualitas visual",
+    now,
+    failures,
+  );
+  const visualQuality = slideCountMatches && input.brandCompliant && input.readable ? visualRating : 0;
+  const audienceValue = humanRatingPoints(
+    input.editorialRatings?.audienceValue,
+    EDITORIAL_QUALITY_WEIGHTS.audienceValue,
+    "audience_value_not_assessed",
+    "nilai audiens",
+    now,
+    failures,
+  );
+  const languageQuality = humanRatingPoints(
+    input.editorialRatings?.languageQuality,
+    EDITORIAL_QUALITY_WEIGHTS.languageQuality,
+    "language_quality_not_assessed",
+    "kualitas bahasa",
+    now,
+    failures,
+  );
 
   const components: EditorialQualityComponents = {
-    claimSupport,
-    sourceQuality,
     originality: originalityScore,
-    assetRights,
-    formatAndBrand,
+    factualAccuracy,
+    assetCompliance,
+    visualQuality,
+    audienceValue,
+    languageQuality,
   };
-  const score = Object.values(components).reduce((sum, component) => sum + component, 0);
+  const score = Math.round(Object.values(components).reduce((sum, component) => sum + component, 0));
   const gatesPassed = failures.length === 0;
   const eligibleForHumanReview = gatesPassed && score >= EDITORIAL_HUMAN_REVIEW_THRESHOLD;
   const recommendation: EditorialQualityRecommendation = !gatesPassed

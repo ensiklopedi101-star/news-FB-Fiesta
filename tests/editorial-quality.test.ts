@@ -66,51 +66,73 @@ function validInput(): EditorialQualityInput {
     originality: cleanOriginality(),
     brandCompliant: true,
     readable: true,
+    editorialRatings: {
+      visualQuality: { score: 100, reviewedBy: "editor-2", reviewedAt: checkedAt },
+      audienceValue: { score: 100, reviewedBy: "editor-2", reviewedAt: checkedAt },
+      languageQuality: { score: 100, reviewedBy: "editor-2", reviewedAt: checkedAt },
+    },
     now,
   };
 }
 
-test("weighted score reaches 100 only with verified claims, reviewed sources, cleared assets, and valid six-slide format", () => {
+test("v4 weighted score reaches 100 across its six dimensions only with fully reviewed inputs", () => {
   const result = assessEditorialQuality(validInput());
   assert.deepEqual(EDITORIAL_QUALITY_WEIGHTS, {
-    claimSupport: 30,
-    sourceQuality: 20,
     originality: 25,
-    assetRights: 15,
-    formatAndBrand: 10,
+    factualAccuracy: 25,
+    assetCompliance: 20,
+    visualQuality: 15,
+    audienceValue: 10,
+    languageQuality: 5,
   });
   assert.deepEqual(result.components, {
-    claimSupport: 30,
-    sourceQuality: 20,
     originality: 25,
-    assetRights: 15,
-    formatAndBrand: 10,
+    factualAccuracy: 25,
+    assetCompliance: 20,
+    visualQuality: 15,
+    audienceValue: 10,
+    languageQuality: 5,
   });
+  assert.equal(Object.values(EDITORIAL_QUALITY_WEIGHTS).reduce((sum, weight) => sum + weight, 0), 100);
   assert.equal(result.score, 100);
   assert.equal(result.recommendation, "human_review");
   assert.equal(result.eligibleForHumanReview, true);
   assert.equal(result.gatesPassed, true);
 });
 
-test("unknown image rights are a critical blocker even when the numeric score reaches the review threshold", () => {
+test("factual accuracy combines human verification with cited-source reliability", () => {
   const input = validInput();
-  input.evidence = validEvidence();
-  (input.evidence as ReturnType<typeof validEvidence>).assets[0]!.rightsStatus = "unknown";
+  const evidence = validEvidence();
+  evidence.sources[0]!.sourceType = "independent_reporting";
+  input.evidence = evidence;
+
   const result = assessEditorialQuality(input);
-  assert.equal(result.score, 85);
+  assert.equal(result.components.factualAccuracy, 21.25);
+  assert.equal(result.gatesPassed, true);
+});
+
+test("unknown image rights are a critical blocker regardless of the numeric score", () => {
+  const input = validInput();
+  const evidence = validEvidence();
+  evidence.assets[0]!.rightsStatus = "unknown";
+  input.evidence = evidence;
+
+  const result = assessEditorialQuality(input);
+  assert.equal(result.score, 80);
   assert.equal(result.recommendation, "blocked");
   assert.equal(result.eligibleForHumanReview, false);
   assert.equal(result.gatesPassed, false);
   assert.ok(result.criticalFailures.some((failure) => failure.code === "asset_rights_missing"));
 });
 
-test("unverified facts and missing evidence block regardless of other strong quality signals", () => {
+test("unverified facts and missing evidence block regardless of the other strong dimensions", () => {
   const input = validInput();
   const evidence = validEvidence();
   evidence.claims[0]!.verification = "unverified";
   input.evidence = evidence;
+
   const result = assessEditorialQuality(input);
-  assert.equal(result.components.claimSupport, 0);
+  assert.equal(result.components.factualAccuracy, 0);
   assert.ok(result.criticalFailures.some((failure) => failure.code === "fact_not_verified"));
   assert.equal(result.recommendation, "blocked");
 });
@@ -126,7 +148,9 @@ test("required corroboration counts distinct publisher groups rather than URLs",
   evidence.claims[0]!.sourceIds = ["official-1", "same-publisher-copy"];
   evidence.claims[0]!.corroborationRequired = true;
   input.evidence = evidence;
+
   let result = assessEditorialQuality(input);
+  assert.equal(result.components.factualAccuracy, 0);
   assert.ok(result.criticalFailures.some((failure) => failure.code === "corroboration_missing"));
 
   evidence.sources[1]!.publisher = "Independent Newsroom";
@@ -134,13 +158,21 @@ test("required corroboration counts distinct publisher groups rather than URLs",
   input.evidence = evidence;
   result = assessEditorialQuality(input);
   assert.equal(result.gatesPassed, true);
+  assert.equal(result.components.factualAccuracy, 23.13);
 });
 
 test("format mismatch, expired rights, and long verbatim overlap are independent hard blockers", () => {
-  const input = validInput();
-  input.slideCount = 5;
-  let result = assessEditorialQuality(input);
+  const mismatched = validInput();
+  mismatched.slideCount = 5;
+  let result = assessEditorialQuality(mismatched);
   assert.ok(result.criticalFailures.some((failure) => failure.code === "slide_count_mismatch"));
+  assert.equal(result.components.visualQuality, 0);
+
+  const unreadable = validInput();
+  unreadable.readable = false;
+  result = assessEditorialQuality(unreadable);
+  assert.ok(result.criticalFailures.some((failure) => failure.code === "visual_not_readable"));
+  assert.equal(result.components.visualQuality, 0);
 
   const expired = validInput();
   const evidence = validEvidence();
@@ -155,30 +187,86 @@ test("format mismatch, expired rights, and long verbatim overlap are independent
   assert.ok(result.criticalFailures.some((failure) => failure.code === "originality_below_minimum"));
 });
 
-test("same-channel rights scope, editor review, and source classification are required", () => {
+test("asset scope, editor review, and source classification remain non-compensatory gates", () => {
   const input = validInput();
   const evidence = validEvidence();
   evidence.assets[0]!.permittedUses = ["facebook_publish"];
   evidence.sources[0]!.sourceType = "unassessed";
   input.evidence = evidence;
+
   const result = assessEditorialQuality(input);
   assert.ok(result.criticalFailures.some((failure) => failure.code === "asset_scope_missing"));
   assert.ok(result.criticalFailures.some((failure) => failure.code === "source_not_classified"));
+  assert.equal(result.recommendation, "blocked");
+});
+
+test("visual, audience-value, and language ratings require an in-range human review", () => {
+  const missing = validInput();
+  missing.editorialRatings.audienceValue = null;
+  let result = assessEditorialQuality(missing);
+  assert.ok(result.criticalFailures.some((failure) => failure.code === "audience_value_not_assessed"));
+  assert.equal(result.gatesPassed, false);
+
+  const outOfRange = validInput();
+  outOfRange.editorialRatings.visualQuality!.score = 101;
+  result = assessEditorialQuality(outOfRange);
+  assert.ok(result.criticalFailures.some((failure) => failure.code === "visual_quality_not_assessed"));
+
+  const futureReview = validInput();
+  futureReview.editorialRatings.languageQuality!.reviewedAt = "2026-11-16T03:00:00.000Z";
+  result = assessEditorialQuality(futureReview);
+  assert.ok(result.criticalFailures.some((failure) => failure.code === "language_quality_not_assessed"));
+});
+
+test("human ratings contribute their weighted points without becoming automatic approval", () => {
+  const input = validInput();
+  input.editorialRatings.visualQuality!.score = 80;
+  input.editorialRatings.audienceValue!.score = 50;
+  input.editorialRatings.languageQuality!.score = 60;
+
+  const result = assessEditorialQuality(input);
+  assert.deepEqual(
+    {
+      visualQuality: result.components.visualQuality,
+      audienceValue: result.components.audienceValue,
+      languageQuality: result.components.languageQuality,
+    },
+    { visualQuality: 12, audienceValue: 5, languageQuality: 3 },
+  );
+  assert.equal(result.score, 90);
+  assert.equal(result.recommendation, "human_review");
+  assert.equal(result.gatesPassed, true);
 });
 
 test("invalid evidence payloads fail closed with an explainable blocker", () => {
   const input = validInput();
   input.evidence = { version: 99, claims: "not-an-array" };
+
   const result = assessEditorialQuality(input);
   assert.equal(result.score, 0);
   assert.equal(result.recommendation, "blocked");
   assert.equal(result.criticalFailures[0]?.code, "evidence_bundle_invalid");
+  assert.deepEqual(result.components, {
+    originality: 0,
+    factualAccuracy: 0,
+    assetCompliance: 0,
+    visualQuality: 0,
+    audienceValue: 0,
+    languageQuality: 0,
+  });
 });
 
-test("the score is a review aid only: passing it never creates an approval or a publish action", () => {
-  const result = assessEditorialQuality(validInput());
-  assert.equal(result.eligibleForHumanReview, true);
-  assert.equal(result.gatesPassed, true);
+test("critical failures cannot be outweighed and passing the score never approves or publishes", () => {
+  const input = validInput();
+  const evidence = validEvidence();
+  evidence.claims[0]!.verification = "disputed";
+  input.evidence = evidence;
+
+  const result = assessEditorialQuality(input);
+  assert.equal(result.score, 75);
+  assert.equal(result.eligibleForHumanReview, false);
+  assert.equal(result.recommendation, "blocked");
+  assert.equal(result.gatesPassed, false);
   assert.equal("approved" in result, false);
   assert.equal("published" in result, false);
 });

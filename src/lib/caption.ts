@@ -131,23 +131,42 @@ export function formatRoundupStories(titles: string[], summaries: string[]): str
 /** Fixed roundup layout keeps each informative summary directly under its headline. */
 export function composeRoundupCaption(input: {
   title: string;
+  context: string;
   titles: string[];
   summaries: string[];
-  take?: string;
+  take: string;
   question: string;
   hashtags: string[];
 }): string {
   const headline = stripMarkdownBold(input.title.normalize("NFKC")).replace(/^🔥\s*POPBEEZ ROUNDUP:\s*/i, "").trim();
-  const editorialLead = input.take?.trim()
-    ? normalizeBrand(stripMarkdownBold(input.take))
-    : "";
+  const context = normalizeBrand(stripMarkdownBold(input.context));
+  const editorialInsight = normalizeBrand(stripMarkdownBold(input.take));
+  const hashtags = input.hashtags.map((tag) => tag.trim()).filter(Boolean).slice(0, 3).join(" ");
   return [
     `🔥 ${toFacebookBold(`POPBEEZ ROUNDUP: ${normalizeBrand(headline)}`)}`,
-    ...(editorialLead ? [editorialLead] : []),
+    context,
     ...formatRoundupStories(input.titles, input.summaries),
+    editorialInsight,
     `💬 ${withAudience(normalizeBrand(stripMarkdownBold(input.question)))}`,
-    input.hashtags.join(" "),
-  ].join("\n\n");
+    hashtags,
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Put operational source/link notes before the final hashtag block. */
+export function appendBeforeHashtags(caption: string, footer: string): string {
+  const cleanCaption = caption.trim();
+  const cleanFooter = footer.trim();
+  if (!cleanFooter) return cleanCaption;
+  if (!cleanCaption) return cleanFooter;
+
+  const sections = cleanCaption.split(/\n\s*\n/);
+  const last = sections.at(-1)?.trim() ?? "";
+  const tokens = last.split(/\s+/).filter(Boolean);
+  const isHashtagBlock = tokens.length > 0 && tokens.every((token) => /^#[\p{L}\p{N}_]+$/u.test(token));
+  if (!isHashtagBlock) return `${cleanCaption}\n\n${cleanFooter}`;
+
+  sections.pop();
+  return [...sections, cleanFooter, last].join("\n\n");
 }
 
 export function composeCaption(input: {
@@ -170,7 +189,7 @@ function removeSectionLabel(text: string, label: string): string {
   return text.replace(new RegExp(`^${escaped}\\s*[:：—-]\\s*`, "i"), "").trim();
 }
 
-/** Natural, unlabeled single-story structure for the new 10:00/18:00 slots. */
+/** Natural, unlabeled editorial structure for every single-story caption. */
 export function composeEditorialSinglePostCaption(input: {
   hook: string;
   context: string;

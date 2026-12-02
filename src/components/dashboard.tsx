@@ -5,6 +5,8 @@ import { facebookPostUrl, isLivePost, splitArticleSections } from "@/lib/article
 import { PILLARS, classifyPillar } from "@/lib/pillars";
 import { contentFormatLabel, contentSegmentLabel } from "@/lib/content-taxonomy";
 import { ARTIST_BIO_MAX_FACTS } from "@/lib/artist-bio-constants";
+import { OriginalVisualStudio } from "@/components/original-visual-studio";
+import { DramaReviewStudio } from "@/components/drama-review-studio";
 import type { FacebookInsightsSummary } from "@/lib/facebook-insights-core";
 
 type Feed = {
@@ -37,6 +39,7 @@ type Article = {
   sourcePublishedAt: string | null;
   priorityAt: string | null;
   postFormat: "single" | "carousel";
+  segment?: string | null;
   carouselSlides: string[] | null;
   publishedAt: string | null;
   updatedAt: string;
@@ -310,7 +313,7 @@ function bufferMappingLabel(mapping: BufferChannelMapping) {
   }
 }
 
-type DashboardTab = "overview" | "contentManager" | "diagnostics" | "queue" | "published" | "feeds" | "manual" | "artistBio" | "quiz" | "reels" | "originality" | "setup";
+type DashboardTab = "overview" | "contentManager" | "diagnostics" | "queue" | "published" | "feeds" | "manual" | "dramaReview" | "artistBio" | "quiz" | "reels" | "visualStudio" | "originality" | "setup";
 
 const DASHBOARD_TABS: Array<{ key: DashboardTab; label: string }> = [
   { key: "overview", label: "Ringkasan" },
@@ -320,9 +323,11 @@ const DASHBOARD_TABS: Array<{ key: DashboardTab; label: string }> = [
   { key: "published", label: "Sudah terbit" },
   { key: "feeds", label: "Feed RSS" },
   { key: "manual", label: "Rating Top 5" },
+  { key: "dramaReview", label: "Review Drama" },
   { key: "artistBio", label: "Artis Bio" },
   { key: "quiz", label: "Kuis" },
   { key: "reels", label: "Reels" },
+  { key: "visualStudio", label: "Studio Visual" },
   { key: "originality", label: "Orisinalitas" },
   { key: "setup", label: "Setup API" },
 ];
@@ -338,9 +343,11 @@ const TAB_HINTS: Record<DashboardTab, string> = {
   published: "Post yang sudah keluar dari antrean: terbit, menunggu slot Buffer, atau gagal.",
   feeds: "Sumber RSS untuk halaman Berita dan Hiburan.",
   manual: "Kurasi Rating Drama Top 5 dengan fakta, sumber, dan pratinjau carousel sebelum terbit.",
+  dramaReview: "Review editorial satu judul dalam enam slide. Poster dapat dipakai pada cover dengan pemeriksaan sumber dan hak aset sebelum terbit.",
   artistBio: "Buat Artis Bio dari satu fakta, satu sumber, dan satu foto wajib; slide tambahan bersifat opsional.",
   quiz: "Kuis Tebak Drama dari poster crop yang lebih mudah dikenali; kunci jawaban dan sumber disimpan untuk redaksi.",
   reels: "Pilih artikel hiburan dan salin prompt untuk membuat video dengan AI lain; render otomatis tersedia jika encoder disetel.",
+  visualStudio: "Studio Visual membuat grafis tanpa foto aktor/poster; poster tetap tersedia di tab Review Drama dengan pencatatan sumber dan pemeriksaan hak terpisah.",
   originality: "Penjaga orisinalitas: skor, opini redaksi, dan post yang ditahan.",
   setup: "Daftar environment variable, tes AI, dan tes Buffer.",
 };
@@ -1060,8 +1067,10 @@ export default function Dashboard() {
   function renderArticleCard(article: Article) {
     // Rows created before the brand fix still say "Popbeez".
     const isManualReview = /^review manual popbeez$/i.test(article.sourceName.trim());
-    const previewSlides = isManualReview && article.postFormat === "carousel" ? [1, 2, 3, 4, 5, 6] : article.postFormat === "carousel" && article.carouselSlides?.length === 3 ? [1, 2, 3, 4] : [1];
-    const slideTotal = isManualReview ? 6 : 4;
+    const isDramaReview = /^drama review popbeez$/i.test(article.sourceName.trim()) || article.segment === "drama_review";
+    const isSixSlideReview = isManualReview || isDramaReview;
+    const previewSlides = isSixSlideReview && article.postFormat === "carousel" ? [1, 2, 3, 4, 5, 6] : article.postFormat === "carousel" && article.carouselSlides?.length === 3 ? [1, 2, 3, 4] : [1];
+    const slideTotal = isSixSlideReview ? 6 : 4;
     const postUrl = facebookPostUrl(article.facebookPostId);
     const commentFailed = article.status === "published" && Boolean(article.errorMessage?.startsWith("Posting berhasil; komentar sumber gagal:"));
     return (
@@ -1071,8 +1080,8 @@ export default function Dashboard() {
           {article.status === "queued" && article.priorityAt && <span className="status-tag priority">PRIORITAS</span>}
           <span className={`tag ${article.pageKey}`}>{pageLabel(article.pageKey)}</span>
           <span className={`status-tag ${article.status}`}>{articleStatusLabel(article)}</span>
-          <span className={`format-tag ${article.postFormat}`}>{isManualReview ? article.postFormat === "carousel" ? "Review · 6 slide" : "Review · cover saja" : article.postFormat === "carousel" ? "Carousel · 4 slide" : "Satu gambar"}</span>
-          {!isManualReview && <span className="status-tag pillar-tag" title={PILLARS[classifyPillar(article)].summary}>{PILLARS[classifyPillar(article)].label}</span>}
+          <span className={`format-tag ${article.postFormat}`}>{isSixSlideReview ? article.postFormat === "carousel" ? "Review · 6 slide" : "Review · cover saja" : article.postFormat === "carousel" ? "Carousel · 4 slide" : "Satu gambar"}</span>
+          {!isSixSlideReview && <span className="status-tag pillar-tag" title={PILLARS[classifyPillar(article)].summary}>{PILLARS[classifyPillar(article)].label}</span>}
           {article.editorialVoice && <span className="status-tag voice-tag">{voiceLabelOf(article)}</span>}
           {article.originalityScore > 0 && <span className={`status-tag originality-${article.originalityNotes?.band ?? "watch"}`} title={article.originalityNotes?.reasons.join(" ") ?? ""}>Orisinalitas {article.originalityScore}</span>}
           {article.status === "queued" && <button type="button" className="quiet-button priority-button" disabled={busy} onClick={() => void toggleArticlePriority(article)}>{article.priorityAt ? "Batalkan prioritas" : "Jadikan prioritas"}</button>}
@@ -1093,8 +1102,9 @@ export default function Dashboard() {
         <div className={`article-card-preview ${article.postFormat === "carousel" ? "carousel-preview" : ""}`}>
           <div className="article-preview-gallery">
             {previewSlides.map((slideNumber) => {
-              const hasSlides = isManualReview ? article.postFormat === "carousel" : article.postFormat === "carousel" && article.carouselSlides?.length === 3;
-              const slideUrl = hasSlides ? `/api/og/${article.id}?slide=${slideNumber}` : `/api/og/${article.id}`;
+              const hasSlides = isSixSlideReview ? article.postFormat === "carousel" : article.postFormat === "carousel" && article.carouselSlides?.length === 3;
+              const storedDramaSlide = isDramaReview ? article.imageUrls?.[slideNumber - 1] : undefined;
+              const slideUrl = isDramaReview && storedDramaSlide ? storedDramaSlide : hasSlides ? `/api/og/${article.id}?slide=${slideNumber}` : `/api/og/${article.id}`;
               return <a href={slideUrl} target="_blank" rel="noreferrer" key={slideNumber} aria-label={`Buka slide ${slideNumber} news card: ${article.title}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={slideUrl} alt={`Pratinjau slide ${slideNumber}: ${article.title}`} loading="lazy" />
@@ -1103,13 +1113,13 @@ export default function Dashboard() {
             })}
           </div>
           <div className="article-card-details">
-            <strong className={article.imageUrl ? "image-status present" : "image-status missing"}>{article.imageUrl ? `${article.imageUrls?.length ?? 1} foto sumber terdeteksi` : "Belum ada gambar sumber"}</strong>
-            {!isManualReview && article.postFormat === "carousel" && article.carouselSlides?.length !== 3 && <small className="muted">Empat slide dibuat saat berita diproses.</small>}
-            <a className="article-source" href={`/api/og/${article.id}`} target="_blank" rel="noreferrer">Buka news card ukuran penuh ↗</a>
-            {article.imageUrl && <a className="article-source" href={article.imageUrl} target="_blank" rel="noreferrer">Buka foto sumber ↗</a>}
+            <strong className={article.imageUrl ? "image-status present" : "image-status missing"}>{article.imageUrl ? isDramaReview ? `${article.imageUrls?.length ?? 1} slide review tersimpan` : `${article.imageUrls?.length ?? 1} foto sumber terdeteksi` : "Belum ada gambar sumber"}</strong>
+            {!isSixSlideReview && article.postFormat === "carousel" && article.carouselSlides?.length !== 3 && <small className="muted">Empat slide dibuat saat berita diproses.</small>}
+            <a className="article-source" href={isDramaReview ? article.imageUrls?.[0] ?? `/api/og/${article.id}` : `/api/og/${article.id}`} target="_blank" rel="noreferrer">{isDramaReview ? "Buka cover review" : "Buka news card ukuran penuh"} ↗</a>
+            {article.imageUrl && <a className="article-source" href={article.imageUrl} target="_blank" rel="noreferrer">{isDramaReview ? "Buka aset cover" : "Buka foto sumber"} ↗</a>}
           </div>
         </div>
-        {article.status === "queued" && !isManualReview && <form className="manual-image-form" onSubmit={(event) => void saveManualImages(event, article)}>
+        {article.status === "queued" && !isSixSlideReview && <form className="manual-image-form" onSubmit={(event) => void saveManualImages(event, article)}>
           <label>Gambar untuk news card (maksimal 2 URL HTTPS, satu per baris)<textarea value={imageDrafts[article.id] ?? article.manualImageUrls.join("\n")} onChange={(event) => setImageDrafts((current) => ({ ...current, [article.id]: event.target.value }))} rows={2} placeholder="https://.../gambar-1.jpg&#10;https://.../gambar-2.jpg" /></label>
           <button type="submit" className="secondary-button" disabled={busy}>Simpan gambar manual</button>
         </form>}
@@ -1572,6 +1582,8 @@ export default function Dashboard() {
       </section>
       )}
 
+      {activeTab === "visualStudio" && <OriginalVisualStudio secret={secret} />}
+
       {activeTab === "originality" && (
       <section className="panel originality-panel">
         <div className="panel-heading"><div><p className="eyebrow">NILAI TAMBAH</p><h2>Penjaga orisinalitas</h2><p className="muted small-note">Setiap caption wajib membawa analisis, opini redaksi, dan pertanyaan diskusi. Sebelum dikirim, caption diperiksa otomatis: bila terlalu mirip sumber atau tidak punya sudut pandang, post <b>ditahan</b> dan tidak pernah sampai ke Facebook. Ambang lulus saat ini <b>{data?.originality.threshold ?? 45}/100</b> (<code>ORIGINALITY_MIN_SCORE</code>).</p></div><span className="format-tag carousel">Anti “Limited Originality”</span></div>
@@ -1694,6 +1706,11 @@ export default function Dashboard() {
         </div>}
       </section>
       )}
+
+      {activeTab === "dramaReview" && <>
+        {!data?.popbeezEditorialSchemaReady && <p className="notice error-notice">Draf editorial belum siap. Jalankan migrasi <code>drizzle/0019_popbeez_segments_bio_drafts.sql</code> di Neon sebelum memakai alur ini.</p>}
+        <DramaReviewStudio secret={secret} schemaReady={Boolean(data?.popbeezEditorialSchemaReady)} />
+      </>}
 
       {activeTab === "artistBio" && (
       <section className="panel manual-review-panel artist-bio-panel">

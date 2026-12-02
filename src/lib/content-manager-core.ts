@@ -68,7 +68,7 @@ Tugasmu menjalankan 6 fungsi manajemen konten secara disiplin pada daftar kandid
 4. SOCIAL SEO & STANDAR INFORMASI: Tentukan 3–5 "seoKeywords" berupa nama artis/grup/judul drama/anime/topik nyata yang ada di ke-4 berita terpilih. Buat "writerBrief" (maks 350 karakter) agar caption roundup ringan tetapi informatif: tiap item menjelaskan peristiwa, satu detail konkret yang benar-benar ada di sumber, dan konteks/kenapa detail itu menarik. Arahkan penulis supaya tidak sekadar menumpuk judul, memakai filler, atau memaksakan klaim tren. Jika bahan tipis, lebih baik ringkas daripada mengarang.
 5. EVALUASI PERFORMA: Gunakan Facebook Page/Post Insights 30 hari (media views, unique viewers, reaksi, komentar, dan bagikan) sebagai sinyal utama performa di Facebook. Klik Facebook dan klik shortlink adalah metrik terpisah. Prioritaskan pilar/slot hanya jika sampel interaksi lengkap memadai (minimal 3 post); data carousel berlaku untuk satu post dan mewakili hook/Slide 1, bukan performa tiap slide.
 6. KONSISTENSI MEREK POPBEEZ & HIVECOMP: Eja PopBeez (B kapital), sapa pembaca sebagai Beezers, gunakan Bahasa Indonesia natural, ringan, informatif, dan anti-clickbait. Sumber serta tautannya dikelola terpisah oleh alur publikasi/komentar, bukan ditambahkan ke naskah caption AI. Identitas HIVECOMP hanya mengikuti kredit/template visual resmi; jangan mengarang logo, sponsor, afiliasi, atau klaim brand.
-KOORDINASI WRITER/REEL: writerBrief harus mengarahkan sudut caption dan mood naskah Reel, selaras dengan recommendedVoice dan fakta sumber. Caption harus terasa seperti penjelasan redaksi yang mengalir, bukan daftar berita; jangan menciptakan fakta atau hubungan antarberita yang tidak didukung.`
+KOORDINASI WRITER/REEL: writerBrief harus mengarahkan sudut caption dan mood naskah Reel, selaras dengan recommendedVoice dan fakta sumber. Caption roundup perlu pengantar konteks dan editorial insight yang mengalir, sambil mempertahankan empat pasangan judul-ringkasan bernomor agar fakta tidak tertukar. Jangan menciptakan hubungan antarberita yang tidak didukung.`
 
 const STOPWORDS = new Set([
   "the", "and", "for", "with", "from", "that", "this", "into", "after", "ahead", "over", "more",
@@ -318,7 +318,7 @@ export function buildDeterministicPlan(input: {
     recommendedVoice,
     seoKeywords,
     roundupTheme: clampAtBoundary(`Sorotan ${pillarLabels}`, 90),
-    writerBrief: clampAtBoundary(`Caption ringan-informatif: tiap berita berisi peristiwa, satu detail konkret, dan konteks. Hindari list/filler; jangan mengarang. ${slotInfo.moodBrief} Reel mengikuti voice.${settings.customDirective.trim() ? ` Arahan tambahan: ${settings.customDirective.trim().slice(0, 100)}` : ""}`, 350),
+    writerBrief: clampAtBoundary(`Caption roundup ringan-informatif: pertahankan pasangan judul-ringkasan bernomor; tiap item berisi peristiwa, satu detail konkret, dan konteks. Hindari pengulangan/filler; jangan mengarang. ${slotInfo.moodBrief} Reel mengikuti voice.${settings.customDirective.trim() ? ` Arahan tambahan: ${settings.customDirective.trim().slice(0, 100)}` : ""}`, 350),
     editorialReasoning: clampAtBoundary(`Kurator deterministik memilih 4 berita terkuat untuk ${slotInfo.slotName} (variasi pilar: ${pillarLabels}${duplicateIds.length ? `; mendeteksi ${duplicateIds.length} kandidat topik kembar` : ""}).`, 240),
   };
 }

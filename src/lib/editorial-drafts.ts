@@ -3,7 +3,7 @@ import { and, eq, gt } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { editorialDrafts, type EditorialDraft } from "@/lib/schema";
 
-export type EditorialDraftKind = "rating_top_5" | "artis_bio" | "tebak_drama";
+export type EditorialDraftKind = "rating_top_5" | "artis_bio" | "tebak_drama" | "drama_review";
 export type EditorialDraftStatus = "previewed" | "publishing" | "submitted" | "published" | "outcome_unknown" | "failed" | "expired";
 export const EDITORIAL_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 
