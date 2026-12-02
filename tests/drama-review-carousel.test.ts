@@ -8,12 +8,20 @@ import {
 } from "@/lib/original-visual";
 import {
   DRAMA_REVIEW_ENGINE_VERSION,
+  DRAMA_REVIEW_COVER_HOOK_MAX_CHARS,
   DRAMA_REVIEW_HEIGHT,
   DRAMA_REVIEW_SLIDE_COUNT,
   DRAMA_REVIEW_WIDTH,
+  DRAMA_REVIEW_DESIGN_TOKENS,
+  buildDramaReviewIllustrationPrompt,
+  buildDramaReviewHookRewritePrompt,
+  generateDramaReviewIllustration,
+  inferDramaReviewGenreStyle,
+  layoutDramaText,
   dramaReviewBriefSchema,
   parseDramaReviewBrief,
   renderDramaReviewCarousel,
+  rewriteDramaReviewHook,
 } from "@/lib/drama-review-carousel";
 
 const now = new Date("2026-11-16T12:00:00.000Z");
@@ -95,7 +103,7 @@ test("poster rights fail closed until commercial permission, proof, review, and 
 
 test("review renderer creates six portrait slides and uses an optional poster only on the cover", async () => {
   const original = await renderDramaReviewCarousel(sampleReview, { now });
-  const posterImage = await sharp({ create: { width: 48, height: 72, channels: 3, background: "#10e0a0" } }).png().toBuffer();
+  const posterImage = await sharp({ create: { width: 480, height: 720, channels: 3, background: "#10e0a0" } }).png().toBuffer();
   const withPoster = await renderDramaReviewCarousel({ ...sampleReview, poster: clearedPoster }, { posterJpeg: posterImage, now });
   assert.equal(original.slides.length, DRAMA_REVIEW_SLIDE_COUNT);
   assert.deepEqual(original.slides.map((slide) => slide.label), ["Cover", "Informasi utama", "Alasan menonton", "Analisis PopBeez", "Verdict", "Pertanyaan Beezers"]);
@@ -112,6 +120,101 @@ test("review renderer creates six portrait slides and uses an optional poster on
     assert.equal(metadata.height, DRAMA_REVIEW_HEIGHT);
   }
   await assert.rejects(() => renderDramaReviewCarousel({ ...sampleReview, poster: clearedPoster }, { now }), /Poster sumber harus tersedia/);
+  const landscapePoster = await sharp({ create: { width: 720, height: 480, channels: 3, background: "#1f2940" } }).png().toBuffer();
+  await assert.rejects(
+    () => renderDramaReviewCarousel({ ...sampleReview, poster: clearedPoster }, { posterJpeg: landscapePoster, now }),
+    /harus berupa gambar portrait yang valid/,
+  );
+});
+
+test("optional episode and release data reflow without reserving empty information slots", async () => {
+  const rendered = await renderDramaReviewCarousel({ ...sampleReview, episodeCount: undefined, releaseLabel: "" }, { now });
+  assert.equal(rendered.slides.length, DRAMA_REVIEW_SLIDE_COUNT);
+  for (const slide of rendered.slides) {
+    const metadata = await sharp(slide.image).metadata();
+    assert.equal(metadata.width, DRAMA_REVIEW_WIDTH);
+    assert.equal(metadata.height, DRAMA_REVIEW_HEIGHT);
+  }
+});
+
+test("cinematic design tokens keep the POPBEEZ palette and generous portrait safe area", () => {
+  assert.equal(DRAMA_REVIEW_DESIGN_TOKENS.colors.black, "#101014");
+  assert.equal(DRAMA_REVIEW_DESIGN_TOKENS.colors.pink, "#E74791");
+  assert.equal(DRAMA_REVIEW_DESIGN_TOKENS.colors.white, "#FFFFFF");
+  assert.equal(DRAMA_REVIEW_DESIGN_TOKENS.colors.yellow, "#FFD84D");
+  assert.equal(DRAMA_REVIEW_DESIGN_TOKENS.layout.hero.width * DRAMA_REVIEW_DESIGN_TOKENS.layout.hero.height > 300_000, true);
+});
+
+test("text layout wraps every word, fits measured bounds, and fails rather than truncating", () => {
+  const copy = "Sebuah misteri keluarga berubah ketika surat lama membuka rahasia yang selama ini tersembunyi.";
+  const layout = layoutDramaText(copy, { width: 280, height: 112, fontSize: 22, minFontSize: 15, maxLines: 5, label: "Hook" });
+  assert.equal(layout.lines.join(" "), copy);
+  assert.ok(layout.lines.length <= 5);
+  assert.ok(layout.height <= 112);
+  assert.doesNotMatch(layout.lines.join(" "), /…/);
+  assert.throws(() => layoutDramaText("teks ".repeat(80), { width: 80, height: 20, fontSize: 16, minFontSize: 16, maxLines: 1, label: "judul" }), /tidak muat di area desain tanpa dipotong/);
+});
+
+test("long cover hooks get a provenance-ready rewrite suggestion or fail closed", async () => {
+  const hook = "Ketika satu surat lama ditemukan kembali, rahasia keluarga yang disimpan selama puluhan tahun mulai mengubah semua hubungan mereka.";
+  assert.ok(hook.length > DRAMA_REVIEW_COVER_HOOK_MAX_CHARS);
+  const prompt = buildDramaReviewHookRewritePrompt(hook);
+  assert.match(prompt, new RegExp(`at most ${DRAMA_REVIEW_COVER_HOOK_MAX_CHARS} characters`));
+  assert.match(prompt, /Preserve the exact meaning and tone/i);
+  assert.match(prompt, /NEEDS_EDITOR/);
+
+  let called = false;
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    called = true;
+    assert.match(String(init?.body ?? ""), /Ketika satu surat lama/);
+    return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "Surat lama membuka rahasia keluarga yang mengubah hubungan mereka." }] } }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const suggestion = await rewriteDramaReviewHook({ hook, apiKey: "test-key", model: "test-text-model", fetchImpl });
+  assert.equal(called, true);
+  assert.equal(suggestion?.model, "test-text-model");
+  assert.ok((suggestion?.text.length ?? Infinity) <= DRAMA_REVIEW_COVER_HOOK_MAX_CHARS);
+  assert.ok(suggestion?.promptSha256);
+  assert.equal(await rewriteDramaReviewHook({ hook: "Hook yang sudah ringkas.", apiKey: "test-key", fetchImpl }), null);
+
+  const unsafeRewriteFetch = (async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "NEEDS_EDITOR" }] } }] }), { status: 200 })) as typeof fetch;
+  assert.equal(await rewriteDramaReviewHook({ hook, apiKey: "test-key", fetchImpl: unsafeRewriteFetch }), null);
+  const overlongFetch = (async () => new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "x".repeat(DRAMA_REVIEW_COVER_HOOK_MAX_CHARS + 1) }] } }] }), { status: 200 })) as typeof fetch;
+  assert.equal(await rewriteDramaReviewHook({ hook, apiKey: "test-key", fetchImpl: overlongFetch }), null);
+});
+
+test("AI illustration prompt creates an asset only and receives genre style rather than review copy", async () => {
+  const style = inferDramaReviewGenreStyle("Romance, Period");
+  assert.equal(style, "romance");
+  const prompt = buildDramaReviewIllustrationPrompt({ genreStyle: style, atmosphere: "palace" });
+  assert.match(prompt, /premium cinematic editorial illustration asset/i);
+  assert.match(prompt, /No text, letters, numbers, logos, ratings, labels, frames/i);
+  assert.match(prompt, /actor, performer, face, recognizable character/i);
+  assert.doesNotMatch(prompt, /The Glass Garden|Sebuah misteri|8\.4/);
+
+  const art = await sharp({ create: { width: 512, height: 768, channels: 3, background: "#56213b" } }).png().toBuffer();
+  let sentBody = "";
+  const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+    sentBody = String(init?.body ?? "");
+    return new Response(JSON.stringify({
+      candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: art.toString("base64") } }] } }],
+    }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as typeof fetch;
+  const generated = await generateDramaReviewIllustration({ genre: "Misteri, drama", atmosphere: "mystery_corridor", apiKey: "test-key", now, fetchImpl });
+  assert.ok(generated);
+  assert.equal(generated?.promptVersion, "popbeez-cinematic-drama-art-v1");
+  assert.ok(generated?.imageSha256);
+  assert.doesNotMatch(sentBody, /The Glass Garden|Sebuah misteri|factSourceUrl|ratingValue|actor name/i);
+  const metadata = await sharp(generated!.bytes).metadata();
+  assert.equal(metadata.width, 720);
+  assert.equal(metadata.height, 1080);
+  assert.equal(metadata.format, "jpeg");
+  const rendered = await renderDramaReviewCarousel(sampleReview, { heroIllustration: generated!, now });
+  assert.equal(rendered.provenance.heroVisualSource, "ai_generated_illustration");
+  assert.equal(rendered.provenance.commercialTermsReviewRequired, true);
+  assert.equal(rendered.provenance.heroImageSha256.length, 64);
 });
 
 test("caption and first-comment source list distinguish editorial ratings from external ratings", () => {
