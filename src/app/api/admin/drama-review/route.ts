@@ -15,7 +15,7 @@ import { addPageComment, FacebookPublishOutcomeUnknownError } from "@/lib/facebo
 import { isInstagramPublishingEnabled, publishInstagramPost } from "@/lib/instagram";
 import { publishPost, usesDirectFacebookPublishing } from "@/lib/publisher";
 import { DRAMA_REVIEW_COVER_HOOK_MAX_CHARS, DRAMA_REVIEW_PROMPT_VERSION, generateDramaReviewIllustration, rewriteDramaReviewHook, dramaReviewBriefSchema, parseDramaReviewBrief, renderDramaReviewCarousel } from "@/lib/drama-review-carousel";
-import { buildDramaReviewCaption, buildDramaReviewSourceComment, DRAMA_REVIEW_MARKER, DRAMA_REVIEW_SOURCE_NAME } from "@/lib/drama-review";
+import { buildDramaReviewCaption, buildDramaReviewSourceComment, DRAMA_REVIEW_MARKER, DRAMA_REVIEW_SOURCE_NAME, getDramaReviewArticleSourceUrl } from "@/lib/drama-review";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -126,7 +126,7 @@ async function preview(reviewValue: unknown, useAiIllustration: boolean) {
         ? "Pratinjau siap. Sumber poster dicatat otomatis dari tautan gambar; periksa seluruh fakta dan slide sebelum publikasi."
         : aiFallback
           ? "Provider ilustrasi AI tidak tersedia; cover memakai ilustrasi vektor sinematik orisinal. Tinjau seluruh fakta dan slide sebelum publikasi."
-          : "Pratinjau tersimpan sebagai draf. Fakta, sumber, rating, dan visual tetap memerlukan review manusia sebelum publikasi.",
+          : "Pratinjau tersimpan sebagai draf. Fakta, rating, atribusi aset bila ada, dan visual tetap memerlukan review manusia sebelum publikasi.",
     }, { headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Gagal merender pratinjau review drama." }, { status: 422 });
@@ -240,7 +240,7 @@ async function publishPreview(command: Extract<z.infer<typeof commandSchema>, { 
       sourceName: DRAMA_REVIEW_SOURCE_NAME,
       category: "DRAMA",
       pageKey: "entertainment",
-      sourceUrl: review.factSourceUrl,
+      sourceUrl: getDramaReviewArticleSourceUrl(review),
       urlHash: createHash("sha256").update(`drama-review:${id}`).digest("hex"),
       title: review.title,
       originalTitle: review.title,
