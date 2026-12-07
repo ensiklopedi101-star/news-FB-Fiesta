@@ -70,8 +70,6 @@ const publicSourceUrl = z.string().trim().url().max(2_000)
     }
   }, "Ganti URL contoh dengan sumber nyata yang sudah diperiksa.");
 
-const nonPlaceholderLabel = z.string().trim().min(2).max(100)
-  .refine((value) => !/\b(?:contoh|ganti|placeholder|dummy)\b|belum\s+terverifikasi/i.test(value), "Ganti label contoh dengan sumber yang benar.");
 const safeCopy = (min: number, max: number, label: string) => z.string().trim().min(min, `${label} masih kosong.`).max(max);
 
 export const dramaReviewHighlightSchema = z.object({
@@ -98,8 +96,6 @@ const reviewCopySchema = z.object({
   episodeCount: z.number().int().min(1).max(500).optional(),
   releaseLabel: z.string().trim().max(48).default(""),
   synopsis: safeCopy(30, 360, "Sinopsis"),
-  factSourceLabel: nonPlaceholderLabel,
-  factSourceUrl: publicSourceUrl,
   ratingValue: z.number().finite().min(0).max(10),
   ratingType: z.enum(["editorial", "external"]),
   ratingSourceLabel: z.string().trim().max(100).optional(),
@@ -167,6 +163,13 @@ export type DramaReviewProvenance = {
 
 export function parseDramaReviewBrief(value: unknown): DramaReviewBrief {
   return dramaReviewBriefSchema.parse(value);
+}
+
+export function getDramaReviewSourceUrls(review: DramaReviewBrief): string[] {
+  const sourceUrls: string[] = [];
+  if (review.ratingType === "external" && review.ratingSourceUrl) sourceUrls.push(review.ratingSourceUrl);
+  if (review.poster) sourceUrls.push(review.poster.sourceUrl);
+  return sourceUrls;
 }
 
 export function inferDramaReviewGenreStyle(value: string): DramaReviewGenreStyle {
@@ -895,7 +898,6 @@ function buildInformationSlide(review: DramaReviewBrief): string {
     width: 850, height: 270, fontSize: 28, minFontSize: 20, maxLines: 8, weight: 500, lineHeightRatio: 1.22, label: "Sinopsis",
   });
   const sourceLines = [
-    `SUMBER FAKTA · ${review.factSourceLabel}`,
     ...(review.ratingType === "external" ? [`RATING EKSTERNAL · ${review.ratingSourceLabel} · ${review.ratingAsOf}`] : []),
     ...(review.poster ? [`KREDIT POSTER · ${review.poster.credit}`] : []),
   ];
@@ -1120,9 +1122,7 @@ export async function renderDramaReviewCarousel(
     return { number, label: slideLabels[number - 1]!, image };
   }));
 
-  const sourceUrls = [review.factSourceUrl];
-  if (review.ratingType === "external" && review.ratingSourceUrl) sourceUrls.push(review.ratingSourceUrl);
-  if (review.poster) sourceUrls.push(review.poster.sourceUrl);
+  const sourceUrls = getDramaReviewSourceUrls(review);
   const heroVisualSource = review.poster
     ? "poster"
     : options.heroIllustration

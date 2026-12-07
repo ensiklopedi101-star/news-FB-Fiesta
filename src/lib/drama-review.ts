@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MANUAL_REVIEW_FOLLOW_COMMENT } from "@/lib/manual-review";
-import { dramaReviewBriefSchema, type DramaReviewBrief } from "@/lib/drama-review-carousel";
+import { dramaReviewBriefSchema, getDramaReviewSourceUrls, type DramaReviewBrief } from "@/lib/drama-review-carousel";
 
 export const DRAMA_REVIEW_MARKER = "popbeez-drama-review-v1" as const;
 export const DRAMA_REVIEW_SOURCE_NAME = "Drama Review PopBeez";
@@ -19,17 +19,38 @@ export const dramaReviewRecordSchema = z.object({
 
 export type DramaReviewRecord = z.infer<typeof dramaReviewRecordSchema>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 export function parseDramaReviewRecord(rawText: string): DramaReviewRecord | null {
   try {
-    const parsed = dramaReviewRecordSchema.safeParse(JSON.parse(rawText) as unknown);
-    return parsed.success ? parsed.data : null;
+    let value = JSON.parse(rawText) as unknown;
+    if (isRecord(value) && isRecord(value.review)) {
+      const review = { ...value.review };
+      // Older published reviews stored these fields. Do not re-emit them in source comments.
+      delete review.factSourceLabel;
+      delete review.factSourceUrl;
+      value = { ...value, review };
+    }
+    const parsed = dramaReviewRecordSchema.safeParse(value);
+    if (!parsed.success) return null;
+    return {
+      ...parsed.data,
+      provenance: { ...parsed.data.provenance, sourceUrls: getDramaReviewSourceUrls(parsed.data.review) },
+    };
   } catch {
     return null;
   }
 }
 
+export function getDramaReviewArticleSourceUrl(review: DramaReviewBrief): string {
+  if (review.ratingType === "external" && review.ratingSourceUrl) return review.ratingSourceUrl;
+  return review.poster?.sourceUrl ?? "";
+}
+
 export function buildDramaReviewSourceList(review: DramaReviewBrief): string {
-  const rows = [`Sumber fakta (${review.factSourceLabel}): ${review.factSourceUrl}`];
+  const rows: string[] = [];
   if (review.ratingType === "external" && review.ratingSourceLabel && review.ratingSourceUrl) {
     rows.push(`Sumber rating (${review.ratingSourceLabel}${review.ratingAsOf ? `, ${review.ratingAsOf}` : ""}): ${review.ratingSourceUrl}`);
   }
@@ -38,10 +59,10 @@ export function buildDramaReviewSourceList(review: DramaReviewBrief): string {
 }
 
 export function buildDramaReviewSourceComment(review: DramaReviewBrief): string {
-  return `${buildDramaReviewSourceList(review)}\n\n${MANUAL_REVIEW_FOLLOW_COMMENT}`;
+  return [buildDramaReviewSourceList(review), MANUAL_REVIEW_FOLLOW_COMMENT].filter(Boolean).join("\n\n");
 }
 
-/** Caption reuses only editor-supplied copy; source and rating are attributed explicitly. */
+/** Caption attributes only an external rating or poster when one is supplied. */
 export function buildDramaReviewCaption(review: DramaReviewBrief, options: { includeSources?: boolean } = {}): string {
   const verdict = review.verdict === "recommended" ? "LAYAK DITONTON" : review.verdict === "watchlist" ? "MASUK WATCHLIST" : "LEWATI DULU";
   const rating = review.ratingType === "editorial"
@@ -64,5 +85,7 @@ export function buildDramaReviewCaption(review: DramaReviewBrief, options: { inc
     "",
     "#DramaReview #PopBeez",
   ].join("\n");
-  return options.includeSources ? `${caption}\n\n${buildDramaReviewSourceList(review)}` : caption;
+  if (!options.includeSources) return caption;
+  const sources = buildDramaReviewSourceList(review);
+  return sources ? `${caption}\n\n${sources}` : caption;
 }

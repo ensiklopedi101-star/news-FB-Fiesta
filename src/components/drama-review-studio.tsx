@@ -11,8 +11,6 @@ type ReviewForm = {
   episodeCount: string;
   releaseLabel: string;
   synopsis: string;
-  factSourceLabel: string;
-  factSourceUrl: string;
   ratingValue: string;
   ratingType: "editorial" | "external";
   ratingSourceLabel: string;
@@ -91,8 +89,6 @@ function blankReview(): ReviewForm {
     episodeCount: "",
     releaseLabel: "",
     synopsis: "",
-    factSourceLabel: "",
-    factSourceUrl: "",
     ratingValue: "",
     ratingType: "editorial",
     ratingSourceLabel: "",
@@ -139,8 +135,6 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
       genre: review.genre,
       releaseLabel: review.releaseLabel,
       synopsis: review.synopsis,
-      factSourceLabel: review.factSourceLabel,
-      factSourceUrl: review.factSourceUrl,
       ...(review.ratingValue.trim() ? { ratingValue: Number(review.ratingValue) } : {}),
       ratingType: review.ratingType,
       highlights: review.highlights,
@@ -220,7 +214,7 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
         publishable: Boolean(result.publishable),
         fingerprint: submittedFingerprint,
       });
-      setMessage(result.warning ?? "Pratinjau enam slide siap. Periksa fakta, sumber, dan seluruh slide sebelum menerbitkan.");
+      setMessage(result.warning ?? "Pratinjau enam slide siap. Periksa fakta, rating, atribusi poster bila ada, dan seluruh slide sebelum menerbitkan.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Gagal membuat pratinjau review.");
     } finally {
@@ -270,14 +264,12 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
         <legend>01 · Identitas &amp; informasi drama</legend>
         <div className="form-grid">
           <label>Judul drama<input required minLength={2} maxLength={100} value={review.title} onChange={(event) => updateReview("title", event.target.value)} placeholder="Judul yang ditinjau" /></label>
-          <label>Genre<input required minLength={2} maxLength={80} value={review.genre} onChange={(event) => updateReview("genre", event.target.value)} placeholder="Genre menurut sumber yang diperiksa" /></label>
+          <label>Genre<input required minLength={2} maxLength={80} value={review.genre} onChange={(event) => updateReview("genre", event.target.value)} placeholder="Genre sesuai hasil pemeriksaan redaksi" /></label>
           <label>Jumlah episode (opsional)<input type="number" min={1} max={500} step={1} value={review.episodeCount} onChange={(event) => updateReview("episodeCount", event.target.value)} placeholder="Tidak dicantumkan bila belum pasti" /></label>
           <label>Tanggal/label rilis (opsional)<input maxLength={48} value={review.releaseLabel} onChange={(event) => updateReview("releaseLabel", event.target.value)} placeholder="Contoh: tayang 2026 (verifikasi sumber)" /></label>
           <label className="full-field">Hook cover<input required minLength={8} maxLength={150} value={review.hook} onChange={(event) => updateReview("hook", event.target.value)} placeholder="Sudut pandang orisinal PopBeez, bukan slogan poster" /></label>
           <p className="muted small-note">Hook di atas {DRAMA_REVIEW_COVER_HOOK_MAX_CHARS} karakter akan dikirim terpisah ke model bahasa untuk usulan ringkasan. Versi asli dan usulan ditampilkan berdampingan; editor wajib memeriksa makna. Jika tak dapat diringkas aman, preview ditolak agar hook bisa diedit manual.</p>
           <label className="full-field">Sinopsis versi PopBeez<textarea required minLength={30} maxLength={360} rows={4} value={review.synopsis} onChange={(event) => updateReview("synopsis", event.target.value)} placeholder="Tulis ulang secara ringkas, akurat, dan dengan kata-kata sendiri." /></label>
-          <label>Label sumber fakta<input required minLength={2} maxLength={100} value={review.factSourceLabel} onChange={(event) => updateReview("factSourceLabel", event.target.value)} placeholder="Nama penerbit/sumber resmi" /></label>
-          <label>Tautan sumber fakta (HTTPS)<input required type="url" value={review.factSourceUrl} onChange={(event) => updateReview("factSourceUrl", event.target.value)} placeholder="https://..." /></label>
         </div>
       </fieldset>
 
@@ -360,7 +352,7 @@ export function DramaReviewStudio({ secret, schemaReady }: { secret: string; sch
       <p className="muted small-note">Visual cover: {activePreview.provenance.heroVisualSource === "poster" ? "poster terlampir" : activePreview.provenance.heroVisualSource === "ai_generated_illustration" ? `ilustrasi AI asset-only${activePreview.provenance.heroModel ? ` · ${activePreview.provenance.heroModel}` : ""}` : "ilustrasi sinematik vektor berbasis genre"}. Teks, logo, dan rating ditambahkan terpisah oleh renderer.</p>
       {hasPoster && <p className="muted small-note">Sumber cover: {posterUrl}</p>}
       <div className="drama-review-confirmations">
-        <label><input type="checkbox" checked={humanReviewed} onChange={(event) => setHumanReviewed(event.target.checked)} />Saya sudah meninjau fakta, sumber, seluruh enam slide, dan memastikan ringkasan hook (jika ada) tidak mengubah makna.</label>
+        <label><input type="checkbox" checked={humanReviewed} onChange={(event) => setHumanReviewed(event.target.checked)} />Saya sudah meninjau semua fakta, rating, atribusi poster bila ada, seluruh enam slide, dan memastikan ringkasan hook (jika ada) tidak mengubah makna.</label>
         {activePreview.provenance.commercialTermsReviewRequired && <label><input type="checkbox" checked={aiTermsConfirmed} onChange={(event) => setAiTermsConfirmed(event.target.checked)} />Saya sudah meninjau ketentuan komersial provider AI dan memeriksa ilustrasi asset-only ini.</label>}
         <label>Nama/ID editor peninjau<input required minLength={2} maxLength={100} value={reviewer} onChange={(event) => setReviewer(event.target.value)} placeholder="Nama editor yang menyetujui review" /></label>
       </div>

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import sharp from "sharp";
-import { buildDramaReviewCaption, buildDramaReviewSourceComment, DRAMA_REVIEW_MARKER, parseDramaReviewRecord } from "@/lib/drama-review";
+import { buildDramaReviewCaption, buildDramaReviewSourceComment, DRAMA_REVIEW_MARKER, getDramaReviewArticleSourceUrl, parseDramaReviewRecord } from "@/lib/drama-review";
+import { MANUAL_REVIEW_FOLLOW_COMMENT } from "@/lib/manual-review";
 import {
   checkCommercialEditorialAssetRights,
   COMMERCIAL_REVIEW_CAROUSEL_USES,
@@ -32,8 +33,6 @@ const sampleReview = {
   episodeCount: 12,
   releaseLabel: "Musim 2026",
   synopsis: "Seorang editor kembali ke kota pesisir untuk menelusuri surat-surat lama. Setiap temuan mengubah cara ia memahami hubungan keluarganya.",
-  factSourceLabel: "Netflix Tudum",
-  factSourceUrl: "https://www.netflix.com/tudum/articles/",
   ratingValue: 8.4,
   ratingType: "editorial" as const,
   highlights: [
@@ -69,12 +68,16 @@ const clearedPoster = {
   },
 };
 
-test("drama review brief is strict, source-backed, single-title copy", () => {
-  assert.equal(parseDramaReviewBrief(sampleReview).title, "The Glass Garden");
+test("drama review brief is strict and no longer collects fact-source fields", () => {
+  const parsed = parseDramaReviewBrief(sampleReview);
+  assert.equal(parsed.title, "The Glass Garden");
+  assert.equal("factSourceLabel" in parsed, false);
+  assert.equal("factSourceUrl" in parsed, false);
   assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, secondTitle: "Other drama" }).success, false);
-  assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, factSourceUrl: "https://example.com/mock" }).success, false);
-  assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, factSourceLabel: "CONTOH sumber" }).success, false);
+  assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, factSourceUrl: "https://www.netflix.com/tudum/articles/" }).success, false);
+  assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, factSourceLabel: "Netflix Tudum" }).success, false);
   assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, ratingType: "external" }).success, false);
+  assert.equal(getDramaReviewArticleSourceUrl(parsed), "");
 });
 
 test("poster cover needs only its image URL and derives provenance attribution automatically", () => {
@@ -85,6 +88,7 @@ test("poster cover needs only its image URL and derives provenance attribution a
   assert.equal(posterOnly.poster?.sourceUrl, "https://cdn.netflix.com/images/poster-review.jpg");
   assert.equal(posterOnly.poster?.credit, "cdn.netflix.com");
   assert.equal(posterOnly.poster?.rights, undefined);
+  assert.equal(getDramaReviewArticleSourceUrl(posterOnly), "https://cdn.netflix.com/images/poster-review.jpg");
   const attributedFromImageHost = parseDramaReviewBrief({
     ...sampleReview,
     poster: {
@@ -107,6 +111,7 @@ test("external ratings require an attributed source and date/period", () => {
     ratingAsOf: "16 November 2026",
   };
   assert.equal(parseDramaReviewBrief(external).ratingType, "external");
+  assert.equal(getDramaReviewArticleSourceUrl(parseDramaReviewBrief(external)), external.ratingSourceUrl);
   assert.equal(dramaReviewBriefSchema.safeParse({ ...external, ratingSourceUrl: undefined }).success, false);
   assert.equal(dramaReviewBriefSchema.safeParse({ ...external, ratingAsOf: "BELUM TERVERIFIKASI" }).success, false);
 });
@@ -129,9 +134,10 @@ test("review renderer creates six portrait slides and uses an optional poster on
   assert.deepEqual(original.slides.map((slide) => slide.label), ["Cover", "Informasi utama", "Alasan menonton", "Analisis PopBeez", "Verdict", "Pertanyaan Beezers"]);
   assert.equal(original.provenance.engineVersion, DRAMA_REVIEW_ENGINE_VERSION);
   assert.equal(original.provenance.posterUsed, false);
+  assert.deepEqual(original.provenance.sourceUrls, []);
   assert.equal(withPoster.provenance.posterUsed, true);
   assert.equal(withPoster.provenance.posterRightsStatus, "cleared");
-  assert.deepEqual(withPoster.provenance.sourceUrls, [sampleReview.factSourceUrl, clearedPoster.imageUrl]);
+  assert.deepEqual(withPoster.provenance.sourceUrls, [clearedPoster.imageUrl]);
   assert.notDeepEqual(withPoster.slides[0]?.image, original.slides[0]?.image, "cover changes when the supplied poster is included");
   for (const slide of withPoster.slides) {
     const metadata = await sharp(slide.image).metadata();
@@ -238,12 +244,13 @@ test("AI illustration prompt creates an asset only and receives genre style rath
   assert.equal(rendered.provenance.heroImageSha256.length, 64);
 });
 
-test("caption and first-comment source list distinguish editorial ratings from external ratings", () => {
+test("captions and comments omit fact-source links but retain external rating attribution", () => {
   const editorial = parseDramaReviewBrief(sampleReview);
-  const caption = buildDramaReviewCaption(editorial);
+  const caption = buildDramaReviewCaption(editorial, { includeSources: true });
+  assert.equal(caption, buildDramaReviewCaption(editorial));
   assert.match(caption, /Rating PopBeez: 8\.4\/10/);
-  assert.doesNotMatch(caption, /rating undefined/i);
-  assert.match(buildDramaReviewSourceComment(editorial), /Netflix Tudum/);
+  assert.doesNotMatch(caption, /rating undefined|Sumber fakta|netflix\.com/i);
+  assert.equal(buildDramaReviewSourceComment(editorial), MANUAL_REVIEW_FOLLOW_COMMENT);
   const external = parseDramaReviewBrief({
     ...sampleReview,
     ratingType: "external",
@@ -253,16 +260,26 @@ test("caption and first-comment source list distinguish editorial ratings from e
   });
   assert.match(buildDramaReviewCaption(external, { includeSources: true }), /Rating IMDb: 8\.4\/10 \(16 November 2026\)/);
   assert.match(buildDramaReviewCaption(external, { includeSources: true }), /https:\/\/www\.imdb\.com/);
+  assert.match(buildDramaReviewSourceComment(external), /Sumber rating \(IMDb, 16 November 2026\): https:\/\/www\.imdb\.com/);
 });
 
-test("drama review record parser validates persisted human-review and provenance metadata", () => {
+test("drama review record parser strips legacy fact-source fields while validating review metadata", () => {
   const record = {
     kind: DRAMA_REVIEW_MARKER,
-    review: sampleReview,
-    provenance: { source: "original_vectors", sourceUrls: [sampleReview.factSourceUrl] },
+    review: {
+      ...sampleReview,
+      factSourceLabel: "Netflix Tudum",
+      factSourceUrl: "https://www.netflix.com/tudum/articles/",
+    },
+    provenance: { source: "original_vectors", sourceUrls: ["https://www.netflix.com/tudum/articles/"] },
     humanReview: { reviewer: "Editor 1", reviewedAt: now.toISOString(), assetRightsApproved: false },
   };
-  assert.equal(parseDramaReviewRecord(JSON.stringify(record))?.review.title, sampleReview.title);
+  const parsed = parseDramaReviewRecord(JSON.stringify(record));
+  assert.equal(parsed?.review.title, sampleReview.title);
+  assert.equal("factSourceLabel" in (parsed?.review ?? {}), false);
+  assert.equal("factSourceUrl" in (parsed?.review ?? {}), false);
+  assert.deepEqual(parsed?.provenance.sourceUrls, []);
+  assert.equal(parsed ? buildDramaReviewSourceComment(parsed.review) : "", MANUAL_REVIEW_FOLLOW_COMMENT);
   assert.equal(parseDramaReviewRecord(JSON.stringify({ ...record, kind: "wrong" })), null);
   assert.equal(parseDramaReviewRecord("not json"), null);
 });
