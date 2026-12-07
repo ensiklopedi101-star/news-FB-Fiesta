@@ -10,7 +10,6 @@ import { articles } from "@/lib/schema";
 import { saveEditorialDraft, claimEditorialDraft, finishEditorialDraft } from "@/lib/editorial-drafts";
 import { fetchOgImageJpeg } from "@/lib/og-image";
 import { manualImageReferer } from "@/lib/manual-review";
-import { checkCommercialEditorialAssetRights, COMMERCIAL_REVIEW_CAROUSEL_USES } from "@/lib/original-visual";
 import { BufferEnqueueOutcomeUnknownError } from "@/lib/buffer-api";
 import { addPageComment, FacebookPublishOutcomeUnknownError } from "@/lib/facebook";
 import { isInstagramPublishingEnabled, publishInstagramPost } from "@/lib/instagram";
@@ -28,7 +27,6 @@ const commandSchema = z.discriminatedUnion("action", [
     action: z.literal("publish"),
     draftId: z.string().regex(/^[0-9a-f-]{36}$/i),
     confirmHumanReviewed: z.literal(true),
-    confirmAssetRights: z.literal(true).optional(),
     confirmAiTerms: z.literal(true).optional(),
     reviewer: z.string().trim().min(2).max(100),
   }).strict(),
@@ -109,9 +107,6 @@ async function preview(reviewValue: unknown, useAiIllustration: boolean) {
         } : {}),
       },
     });
-    const rights = review.poster
-      ? checkCommercialEditorialAssetRights(review.poster.rights, { requiredUses: COMMERCIAL_REVIEW_CAROUSEL_USES })
-      : null;
     const aiFallback = useAiIllustration && !heroIllustration;
     return NextResponse.json({
       ok: true,
@@ -125,11 +120,10 @@ async function preview(reviewValue: unknown, useAiIllustration: boolean) {
         ...(posterSha256 ? { posterSha256 } : {}),
         ...(hookRewrite ? { hookRewrite: { original: originalHook, text: hookRewrite.text, model: hookRewrite.model, promptSha256: hookRewrite.promptSha256 } } : {}),
       },
-      rights,
       aiFallback,
-      publishable: !review.poster || Boolean(rights?.allowed),
-      warning: review.poster && !rights?.allowed
-        ? "Poster tampil hanya pada preview; publikasi tetap terkunci sampai izin, bukti, dan seluruh cakupan penggunaan diperiksa."
+      publishable: true,
+      warning: review.poster
+        ? "Pratinjau siap. Sumber poster dicatat otomatis dari tautan gambar; periksa seluruh fakta dan slide sebelum publikasi."
         : aiFallback
           ? "Provider ilustrasi AI tidak tersedia; cover memakai ilustrasi vektor sinematik orisinal. Tinjau seluruh fakta dan slide sebelum publikasi."
           : "Pratinjau tersimpan sebagai draf. Fakta, sumber, rating, dan visual tetap memerlukan review manusia sebelum publikasi.",
@@ -184,16 +178,6 @@ async function publishPreview(command: Extract<z.infer<typeof commandSchema>, { 
     };
   }
 
-  let rightsDecision = null;
-  if (review.poster) {
-    if (command.confirmAssetRights !== true) return failDraft(command.draftId, "Persetujuan editor untuk hak poster belum dicatat.");
-    rightsDecision = checkCommercialEditorialAssetRights(review.poster.rights, { requiredUses: COMMERCIAL_REVIEW_CAROUSEL_USES });
-    if (!rightsDecision.allowed) {
-      await finishEditorialDraft({ id: command.draftId, status: "failed", errorMessage: rightsDecision.reasons.join(" ").slice(0, 1_000) }).catch(() => undefined);
-      return NextResponse.json({ error: "Hak poster belum memenuhi syarat publikasi.", reasons: rightsDecision.reasons }, { status: 409 });
-    }
-  }
-
   const token = process.env.BLOB_READ_WRITE_TOKEN?.trim();
   if (!token) return failDraft(command.draftId, "BLOB_READ_WRITE_TOKEN belum diatur; slide review tidak dapat disimpan.", 503);
 
@@ -236,7 +220,7 @@ async function publishPreview(command: Extract<z.infer<typeof commandSchema>, { 
   const humanReview = {
     reviewer,
     reviewedAt: createdAt.toISOString(),
-    assetRightsApproved: review.poster ? Boolean(rightsDecision?.allowed) : false,
+    assetRightsApproved: false,
     aiCommercialTermsReviewed: Boolean(heroIllustration && command.confirmAiTerms),
   };
   const provenance = {

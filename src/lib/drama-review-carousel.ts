@@ -6,7 +6,7 @@ import sharp from "sharp";
 import { z } from "zod";
 import { circularLogoBuffer } from "@/lib/logo-circle";
 import { ensureBundledFonts } from "@/lib/og-card";
-import { editorialAssetRightSchema } from "@/lib/editorial-evidence";
+import { editorialAssetRightSchema, type EditorialRightsStatus } from "@/lib/editorial-evidence";
 import { isSafePublicHttpsUrl } from "@/lib/safe-url";
 import { ORIGINAL_VISUAL_ATMOSPHERES, type OriginalVisualAtmosphere } from "@/lib/original-visual";
 import { DRAMA_REVIEW_COVER_HOOK_MAX_CHARS } from "@/lib/drama-review-constants";
@@ -15,7 +15,7 @@ export { DRAMA_REVIEW_COVER_HOOK_MAX_CHARS } from "@/lib/drama-review-constants"
 export const DRAMA_REVIEW_WIDTH = 1080;
 export const DRAMA_REVIEW_HEIGHT = 1350;
 export const DRAMA_REVIEW_SLIDE_COUNT = 6;
-export const DRAMA_REVIEW_ENGINE_VERSION = "popbeez-drama-review-v2" as const;
+export const DRAMA_REVIEW_ENGINE_VERSION = "popbeez-drama-review-v4" as const;
 export const DRAMA_REVIEW_PROMPT_VERSION = "popbeez-cinematic-drama-art-v1" as const;
 export const DRAMA_REVIEW_ART_WIDTH = 720;
 export const DRAMA_REVIEW_ART_HEIGHT = 1080;
@@ -82,13 +82,13 @@ export const dramaReviewHighlightSchema = z.object({
 
 const posterAssetSchema = z.object({
   imageUrl: publicSourceUrl,
-  sourceUrl: publicSourceUrl,
-  credit: safeCopy(2, 100, "Kredit poster"),
-  rights: editorialAssetRightSchema,
-}).strict().superRefine((poster, context) => {
-  if (poster.rights.sourceUrl !== poster.sourceUrl) {
-    context.addIssue({ code: "custom", path: ["rights", "sourceUrl"], message: "URL sumber dalam catatan hak harus sama dengan halaman sumber poster." });
-  }
+  sourceUrl: publicSourceUrl.optional(),
+  credit: safeCopy(2, 100, "Kredit poster").optional(),
+  rights: editorialAssetRightSchema.optional(),
+}).strict().transform((poster) => {
+  const sourceUrl = poster.imageUrl;
+  const credit = new URL(poster.imageUrl).hostname.replace(/^www\./i, "");
+  return { ...poster, sourceUrl, credit };
 });
 
 const reviewCopySchema = z.object({
@@ -158,7 +158,7 @@ export type DramaReviewProvenance = {
   heroPromptSha256?: string;
   posterUsed: boolean;
   posterCredit?: string;
-  posterRightsStatus?: NonNullable<DramaReviewBrief["poster"]>["rights"]["rightsStatus"];
+  posterRightsStatus?: EditorialRightsStatus;
   illustrationLabel: "ILUSTRASI";
   requiresHumanReview: true;
   commercialTermsReviewRequired: boolean;
@@ -171,16 +171,22 @@ export function parseDramaReviewBrief(value: unknown): DramaReviewBrief {
 
 export function inferDramaReviewGenreStyle(value: string): DramaReviewGenreStyle {
   const genre = value.normalize("NFKD").toLocaleLowerCase("id-ID");
-  if (/horor|horror|supranatural|supernatural|hantu/.test(genre)) return "horror";
-  if (/misteri|mystery|detektif|thriller|suspens|suspense/.test(genre)) return "mystery";
-  if (/romance|romantis|romansa|romantic|cinta|love/.test(genre)) return "romance";
-  if (/period|sejarah|historical|sageuk|kerajaan|kolosal/.test(genre)) return "period";
-  if (/fantasi|fantasy|sihir|mitologi|myth/.test(genre)) return "fantasy";
-  if (/kriminal|crime|polisi|gangster|heist/.test(genre)) return "crime";
-  if (/komedi|comedy|sitcom/.test(genre)) return "comedy";
-  if (/aksi|action|petualangan|adventure/.test(genre)) return "action";
-  if (/slice of life|keluarga|family|sekolah|school|coming of age/.test(genre)) return "slice_of_life";
-  return "drama";
+  const patterns: Array<{ style: DramaReviewGenreStyle; pattern: RegExp }> = [
+    { style: "horror", pattern: /horor|horror|supranatural|supernatural|hantu/ },
+    { style: "mystery", pattern: /misteri|mystery|detektif|thriller|suspens|suspense/ },
+    { style: "romance", pattern: /romance|romantis|romansa|romantic|cinta|love/ },
+    { style: "period", pattern: /period|sejarah|historical|sageuk|kerajaan|kolosal/ },
+    { style: "fantasy", pattern: /fantasi|fantasy|sihir|mitologi|myth/ },
+    { style: "crime", pattern: /kriminal|crime|polisi|gangster|heist/ },
+    { style: "comedy", pattern: /komedi|comedy|sitcom/ },
+    { style: "action", pattern: /aksi|action|petualangan|adventure|perang|war/ },
+    { style: "slice_of_life", pattern: /slice of life|keluarga|family|sekolah|school|coming of age/ },
+  ];
+  const firstMatch = patterns
+    .map(({ style, pattern }) => ({ style, index: genre.search(pattern) }))
+    .filter((match) => match.index >= 0)
+    .sort((left, right) => left.index - right.index)[0];
+  return firstMatch?.style ?? "drama";
 }
 
 const GENRE_ART_DIRECTION: Record<DramaReviewGenreStyle, string> = {
@@ -489,30 +495,75 @@ function solidText(value: string, x: number, y: number, size: number, fill: stri
   return `<text x="${x}" y="${y}" fill="${fill}" font-family="DejaVu Sans, Arial, sans-serif" font-size="${size}" font-weight="${weight}" text-anchor="${anchor}" ${extra}>${xml(value)}</text>`;
 }
 
-function backdropSvg(atmosphere: OriginalVisualAtmosphere, slide: number): string {
+function cinematicSlideMotif(slide: number): string {
+  switch (slide) {
+    case 2:
+      return `<g transform="translate(798 258)" opacity=".14">
+        <circle cx="112" cy="112" r="100" fill="none" stroke="${COLORS.yellow}" stroke-opacity=".74" stroke-width="11"/>
+        <circle cx="112" cy="112" r="70" fill="none" stroke="${COLORS.pink}" stroke-opacity=".72" stroke-width="5"/>
+        <circle cx="112" cy="112" r="26" fill="${COLORS.yellow}" fill-opacity=".22" stroke="${COLORS.yellow}" stroke-width="9"/>
+        <g fill="${COLORS.pink}"><circle cx="112" cy="47" r="15"/><circle cx="168" cy="79" r="15"/><circle cx="168" cy="145" r="15"/><circle cx="112" cy="177" r="15"/><circle cx="56" cy="145" r="15"/><circle cx="56" cy="79" r="15"/></g>
+        <path d="M190 34Q278 112 190 190M34 190Q-38 112 34 34" fill="none" stroke="${COLORS.white}" stroke-opacity=".54" stroke-width="7"/>
+      </g>`;
+    case 3:
+      return `<g transform="translate(842 214) scale(1.65)" opacity=".13">${symbolGlyph("rose", COLORS.pink)}</g>`;
+    case 4:
+      return `<g transform="translate(832 226) rotate(17 50 50) scale(2.35)" opacity=".12">${symbolGlyph("feather", COLORS.yellow)}</g>
+        <path d="M927 210Q1007 304 902 388" fill="none" stroke="${COLORS.pink}" stroke-opacity=".32" stroke-width="4"/>`;
+    case 5:
+      return `<g transform="translate(746 229)" opacity=".13">
+        <path d="M18 158 66 62 136 112 202 32 269 112 340 62 388 158 360 265H46Z" fill="${COLORS.pink}" fill-opacity=".12" stroke="${COLORS.yellow}" stroke-width="10" stroke-linejoin="round"/>
+        <path d="M44 198H362M80 238H326" stroke="${COLORS.yellow}" stroke-width="8" stroke-linecap="round"/>
+        <circle cx="202" cy="32" r="12" fill="${COLORS.yellow}"/>
+      </g>`;
+    case 6:
+      return `<g fill="none" stroke-width="9" opacity=".13">
+        <path d="M823 238Q823 218 846 218H995Q1018 218 1018 241V326Q1018 349 995 349H931L888 385V349H846Q823 349 823 326Z" stroke="${COLORS.pink}"/>
+        <path d="M745 328Q745 313 762 313H854Q871 313 871 330V378Q871 395 854 395H824L793 421V395H762Q745 395 745 378Z" stroke="${COLORS.yellow}"/>
+        <path d="M864 282H977M864 305H950M775 348H839M775 367H827" stroke="${COLORS.white}" stroke-width="5" stroke-linecap="round"/>
+      </g>`;
+    default:
+      return "";
+  }
+}
+
+function backdropSvg(atmosphere: OriginalVisualAtmosphere, slide: number, ambientArtwork?: string): string {
   const moodTint: Record<OriginalVisualAtmosphere, string> = {
-    abstract: "#A43C70",
-    palace: "#A57A32",
-    night_city: "#493E84",
-    rain: "#326A78",
-    mystery_corridor: "#8B6430",
-    dramatic_room: "#6E304E",
-    symbolic_landscape: "#3E7162",
+    abstract: "#D43B84",
+    palace: "#D18A42",
+    night_city: "#6554BA",
+    rain: "#318A9C",
+    mystery_corridor: "#B77B35",
+    dramatic_room: "#A83B6A",
+    symbolic_landscape: "#3E9B78",
   };
   const tint = moodTint[atmosphere];
-  const glowOpacity = slide % 2 ? ".12" : ".09";
+  const glowX = slide % 2 ? 910 : 170;
+  const glowY = slide % 2 ? 390 : 905;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     <defs>
-      <linearGradient id="reviewBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#17151B"/><stop offset="52%" stop-color="#101014"/><stop offset="100%" stop-color="#171016"/></linearGradient>
-      <radialGradient id="reviewMoodGlow"><stop offset="0%" stop-color="${tint}" stop-opacity="${glowOpacity}"/><stop offset="100%" stop-color="${tint}" stop-opacity="0"/></radialGradient>
-      <linearGradient id="reviewEdgeLight" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="${COLORS.pink}" stop-opacity=".06"/><stop offset="48%" stop-color="${COLORS.pink}" stop-opacity="0"/><stop offset="100%" stop-color="${COLORS.yellow}" stop-opacity=".05"/></linearGradient>
+      <linearGradient id="reviewBg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#21151F"/><stop offset="42%" stop-color="#121017"/><stop offset="100%" stop-color="#090A10"/></linearGradient>
+      <radialGradient id="reviewMoodGlow"><stop offset="0%" stop-color="${tint}" stop-opacity=".34"/><stop offset="62%" stop-color="${tint}" stop-opacity=".12"/><stop offset="100%" stop-color="${tint}" stop-opacity="0"/></radialGradient>
+      <linearGradient id="reviewEdgeLight" x1="0" y1="0" x2="1" y2="0"><stop offset="0%" stop-color="${COLORS.pink}" stop-opacity=".14"/><stop offset="52%" stop-color="${COLORS.pink}" stop-opacity="0"/><stop offset="100%" stop-color="${COLORS.yellow}" stop-opacity=".12"/></linearGradient>
+      <pattern id="reviewGrain" width="44" height="44" patternUnits="userSpaceOnUse"><circle cx="3" cy="7" r="1.3" fill="#FFFFFF" opacity=".16"/><circle cx="29" cy="19" r="1" fill="#FFFFFF" opacity=".1"/><circle cx="15" cy="36" r=".8" fill="#FFFFFF" opacity=".12"/></pattern>
+      <linearGradient id="reviewFloor" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${tint}" stop-opacity="0"/><stop offset="100%" stop-color="${tint}" stop-opacity=".18"/></linearGradient>
     </defs>
     <rect width="1080" height="1350" fill="url(#reviewBg)"/>
-    <ellipse cx="930" cy="440" rx="430" ry="490" fill="url(#reviewMoodGlow)"/>
-    <path d="M690 0H1080V760Q920 650 780 530T690 0Z" fill="url(#reviewEdgeLight)" opacity=".55"/>
-    <path d="M0 1170Q360 1100 690 1188T1080 1158V1350H0Z" fill="#09090D" opacity=".42"/>
-    <path d="M30 0H42V1350H30Z" fill="${COLORS.pink}" opacity=".95"/>
-    <path d="M54 179H1026" stroke="#FFFFFF" stroke-opacity=".045" stroke-width="2"/>
+    ${ambientArtwork ? `<image href="${ambientArtwork}" x="0" y="0" width="1080" height="1350" preserveAspectRatio="xMidYMid slice" opacity=".30"/><rect width="1080" height="1350" fill="#0B0A11" opacity=".46"/>` : ""}
+    ${cinematicSlideMotif(slide)}
+    <ellipse cx="${glowX}" cy="${glowY}" rx="610" ry="620" fill="url(#reviewMoodGlow)"/>
+    <path d="M650 0H1080V790Q919 708 809 572T650 0Z" fill="url(#reviewEdgeLight)" opacity=".84"/>
+    <path d="M0 795L1080 412V938L0 1325Z" fill="${tint}" opacity=".035"/>
+    <path d="M0 1085Q282 990 540 1074T1080 1028V1350H0Z" fill="url(#reviewFloor)"/>
+    <path d="M30 0H42V1350H30Z" fill="${COLORS.pink}" opacity=".98"/>
+    <path d="M54 179H1026" stroke="#FFFFFF" stroke-opacity=".11" stroke-width="2"/>
+    <path d="M62 1219H1018" stroke="${COLORS.yellow}" stroke-opacity=".11" stroke-width="2"/>
+    <rect width="1080" height="1350" fill="url(#reviewGrain)" opacity=".22"/>
+    <g fill="none" stroke="#FFFFFF" stroke-opacity=".055">
+      <path d="M826 211C1036 386 1020 663 788 842" stroke-width="3"/>
+      <path d="M870 184C1076 384 1066 674 834 868" stroke-width="1.5"/>
+      <path d="M81 1110C256 1037 411 1058 564 1128" stroke-width="2"/>
+    </g>
   </svg>`;
 }
 
@@ -565,6 +616,19 @@ function cinematicHeroSvg(review: DramaReviewBrief): string {
       <path d="M462 783H494V775H462Z" fill="#E7BD70"/>
     </g>
   </g>` : "";
+  const periodHourglass = review.symbols.includes("hourglass") && !review.symbols.includes("chess") ? `<g>
+    <ellipse cx="360" cy="882" rx="76" ry="23" fill="#07080D" opacity=".78"/>
+    <path d="M318 704H402M318 878H402" stroke="url(#periodMetal)" stroke-width="16" stroke-linecap="round"/>
+    <path d="M330 712C330 744 342 765 360 790 342 812 330 839 330 870H390C390 839 378 812 360 790 378 765 390 744 390 712Z" fill="#F4E8D1" fill-opacity=".14" stroke="#FFF0C1" stroke-opacity=".9" stroke-width="7"/>
+    <path d="M338 730H382L360 774Z" fill="#FFD84D" fill-opacity=".9"/>
+    <path d="M360 776V818" stroke="#FFD84D" stroke-width="6" stroke-linecap="round"/>
+    <path d="M360 815 338 861H382Z" fill="#FFD84D"/>
+    <path d="M343 722Q344 752 356 777M377 722Q376 752 364 777" fill="none" stroke="#FFFFFF" stroke-opacity=".72" stroke-width="4" stroke-linecap="round"/>
+    <circle cx="360" cy="798" r="4" fill="#FFFFFF"/>
+    <circle cx="360" cy="808" r="3" fill="#FFF0C1"/>
+  </g>` : "";
+  const periodRose = review.symbols.includes("rose") ? `<ellipse cx="535" cy="862" rx="47" ry="16" fill="#08090D" opacity=".7"/>
+    <g transform="translate(490 758) scale(1.08)"><circle cx="50" cy="50" r="42" fill="#E74791" fill-opacity=".22"/><path d="M50 49C29 48 28 25 44 25 49 10 69 16 62 31 82 25 83 46 62 53M50 49Q67 54 61 67 54 82 38 73 25 66 34 54M50 55V86M50 73Q39 66 30 76M51 77Q63 65 73 70" fill="none" stroke="#FFD84D" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="M48 77Q38 67 29 70M52 80Q63 68 72 70" fill="none" stroke="#54A773" stroke-width="5" stroke-linecap="round"/></g>` : "";
   let scene = "";
   switch (style) {
     case "romance":
@@ -602,6 +666,7 @@ function cinematicHeroSvg(review: DramaReviewBrief): string {
         ${chessStillLife}` : `<path d="M76 712L644 712L720 952H0Z" fill="#3D2926" stroke="#B88950" stroke-opacity=".54" stroke-width="8"/>
           <path d="M152 724L568 724L614 892H106Z" fill="#6B4631" opacity=".8"/>
           <path d="M150 772H570M136 822H584M122 872H598" stroke="#D9B16A" stroke-opacity=".42" stroke-width="4"/>`}
+      ${periodHourglass}${periodRose}
       <path d="M0 984Q190 902 360 958T720 936V1080H0Z" fill="#0D0B11" opacity=".62"/>
       <path d="M80 1080L150 934H214L236 1080ZM484 1080L506 934H570L640 1080Z" fill="#21141D"/>
       <ellipse cx="365" cy="936" rx="285" ry="72" fill="#E74791" opacity=".12" filter="url(#artBlur)"/>`;
@@ -644,9 +709,9 @@ function cinematicHeroSvg(review: DramaReviewBrief): string {
 
 function brandHeader(slide: number): string {
   return `<text x="158" y="84" fill="${COLORS.white}" font-family="DejaVu Sans, Arial, sans-serif" font-size="33" font-weight="900" letter-spacing="2">POPBEEZ</text>
-    <text x="160" y="123" fill="#FFFFFF" fill-opacity=".7" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="2.4">FILM · DRAMA · MUSIK</text>
-    <path d="M52 154H592" stroke="${COLORS.pink}" stroke-width="4"/>
-    <rect x="922" y="49" width="105" height="56" rx="28" fill="#101014" fill-opacity=".92" stroke="#FFFFFF" stroke-opacity=".76" stroke-width="2"/>
+    <text x="160" y="123" fill="#FFFFFF" fill-opacity=".76" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="700" letter-spacing="2.4">FILM · DRAMA · MUSIK</text>
+    <path d="M52 154H592" stroke="${COLORS.pink}" stroke-width="5"/><path d="M592 154H1026" stroke="#FFFFFF" stroke-opacity=".16" stroke-width="2"/>
+    <rect x="922" y="48" width="105" height="58" rx="29" fill="${COLORS.pink}" stroke="#FFFFFF" stroke-opacity=".72" stroke-width="2"/>
     ${solidText(`${slide}/${DRAMA_REVIEW_SLIDE_COUNT}`, 974, 85, 21, COLORS.white, 900, "middle")}`;
 }
 
@@ -666,6 +731,48 @@ function divider(y: number, x = 62, width = 956, color: string = COLORS.line): s
   return `<path d="M${x} ${y}H${x + width}" stroke="${color}" stroke-opacity=".78" stroke-width="2"/>`;
 }
 
+function symbolGlyph(symbol: DramaReviewSymbol, color: string = COLORS.white): string {
+  const stroke = `fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"`;
+  switch (symbol) {
+    case "heart": return `<path d="M50 82 17 52C-4 31 11 12 29 15 40 16 47 24 50 31 54 23 63 15 74 15 92 15 104 33 84 53Z" ${stroke}/>`;
+    case "plot": return `<path d="M17 80H84M24 72V54H39V72M45 72V39H60V72M66 72V23H81V72" ${stroke}/>`;
+    case "star": return `<path d="m50 12 11 25 27 3-20 18 6 28-24-14-24 14 6-28-20-18 27-3Z" ${stroke}/>`;
+    case "book": return `<path d="M50 25Q34 14 15 20V76Q35 70 50 82M50 25Q66 14 85 20V76Q65 70 50 82ZM50 25V82" ${stroke}/>`;
+    case "mask": return `<path d="M17 31Q50 11 83 31L78 63Q67 81 50 87 32 81 22 63Z" ${stroke}/><path d="M29 48Q38 41 45 48M56 48Q64 41 72 48M38 67Q50 73 62 67" ${stroke}/>`;
+    case "feather": return `<path d="M24 78Q17 31 75 18 87 15 88 15 87 60 43 72M22 82 72 32M41 62 34 48M54 49 49 36M67 37 63 27" ${stroke}/>`;
+    case "lightbulb": return `<path d="M50 15Q25 15 23 39 22 52 37 63V73H63V63Q78 51 77 39 75 15 50 15ZM39 82H61M43 91H57" ${stroke}/>`;
+    case "chess": return `<circle cx="50" cy="21" r="9" ${stroke}/><path d="M36 36 31 62Q27 69 25 75H75Q73 68 69 62L64 36ZM20 84H80" ${stroke}/>`;
+    case "rose": return `<path d="M50 42C28 42 29 19 45 20 48 5 69 13 62 27 81 22 83 45 62 48M50 43Q68 49 62 62 55 78 37 68 24 61 34 49M50 49V84M50 68Q40 62 31 71M50 75Q61 63 70 68" ${stroke}/>`;
+    case "hourglass": return `<path d="M27 16H73M27 84H73M31 18Q31 40 49 50 31 60 31 82M69 18Q69 40 51 50 69 60 69 82M39 69H61" ${stroke}/>`;
+  }
+}
+
+function symbolBadge(symbol: DramaReviewSymbol, x: number, y: number, size: number, fill: string = COLORS.pink, ring: string = COLORS.yellow): string {
+  const scale = size / 100;
+  return `<g transform="translate(${x} ${y}) scale(${scale})"><circle cx="50" cy="50" r="47" fill="${fill}"/><circle cx="50" cy="50" r="46" fill="none" stroke="${ring}" stroke-opacity=".62" stroke-width="2"/>${symbolGlyph(symbol)}</g>`;
+}
+
+function panelCard(x: number, y: number, width: number, height: number, accent: string = COLORS.pink): string {
+  return `<rect x="${x + 4}" y="${y + 8}" width="${width}" height="${height}" rx="25" fill="#050509" opacity=".42"/>
+    <rect x="${x}" y="${y}" width="${width}" height="${height}" rx="25" fill="#19171F" stroke="#FFFFFF" stroke-opacity=".14" stroke-width="2"/>
+    <path d="M${x + 2} ${y + 30}V${y + height - 30}" stroke="${accent}" stroke-width="5" stroke-linecap="round" opacity=".94"/>
+    <path d="M${x + width - 105} ${y + 2}H${x + width - 28}Q${x + width - 2} ${y + 2} ${x + width - 2} ${y + 28}V${y + 55}Q${x + width - 55} ${y + 24} ${x + width - 105} ${y + 2}Z" fill="${accent}" opacity=".075"/>`;
+}
+
+function starBurst(cx: number, cy: number, outer: number, inner: number, points: number, fill: string): string {
+  const vertices = Array.from({ length: points * 2 }, (_, index) => {
+    const angle = -Math.PI / 2 + index * Math.PI / points;
+    const radius = index % 2 === 0 ? outer : inner;
+    return `${(cx + Math.cos(angle) * radius).toFixed(1)},${(cy + Math.sin(angle) * radius).toFixed(1)}`;
+  }).join(" ");
+  return `<polygon points="${vertices}" fill="${fill}"/>`;
+}
+
+function chatBadge(x: number, y: number, size: number): string {
+  const scale = size / 100;
+  return `<g transform="translate(${x} ${y}) scale(${scale})"><circle cx="50" cy="50" r="47" fill="${COLORS.pink}"/><circle cx="50" cy="50" r="46" fill="none" stroke="${COLORS.yellow}" stroke-opacity=".66" stroke-width="2"/><path d="M21 27Q21 20 29 20H71Q79 20 79 28V57Q79 64 71 64H52L37 78V64H29Q21 64 21 56Z" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="37" cy="42" r="3" fill="${COLORS.yellow}"/><circle cx="50" cy="42" r="3" fill="${COLORS.yellow}"/><circle cx="63" cy="42" r="3" fill="${COLORS.yellow}"/></g>`;
+}
+
 function textBackground(): string {
   return `<defs><linearGradient id="coverShade" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#101014" stop-opacity="0"/><stop offset="100%" stop-color="#101014" stop-opacity=".56"/></linearGradient></defs>`;
 }
@@ -675,7 +782,7 @@ function buildDramaReviewCoverSvg(review: DramaReviewBrief): string {
   let titleLayout: DramaTextLayout;
   try {
     titleLayout = layoutDramaText(review.title.toLocaleUpperCase("id-ID"), {
-      width: 430, height: 232, fontSize: 62, minFontSize: 42, maxLines: 3, weight: 900, lineHeightRatio: 1.08, label: "Judul cover",
+      width: 430, height: 232, fontSize: 68, minFontSize: 43, maxLines: 3, weight: 900, lineHeightRatio: 1.06, label: "Judul cover",
     });
   } catch {
     titleLayout = layoutDramaText(review.title.toLocaleUpperCase("id-ID"), {
@@ -701,6 +808,7 @@ function buildDramaReviewCoverSvg(review: DramaReviewBrief): string {
   const titleMarkup = titleLayout.lines.map((line, index) => textFromLayout({ ...titleLayout, lines: [line], height: titleLayout.lineHeight }, 62, titleY + index * titleLayout.lineHeight, {
     fill: index === titleLayout.lines.length - 1 ? COLORS.yellow : COLORS.white,
     weight: 900,
+    italic: true,
     letterSpacing: -1.2,
   })).join("");
   const ratingLabel = review.ratingType === "editorial"
@@ -755,56 +863,56 @@ function buildInformationSlide(review: DramaReviewBrief): string {
   const titleLayout = layoutDramaText(review.title, {
     width: 950, height: 124, fontSize: 50, minFontSize: 34, maxLines: 2, weight: 900, lineHeightRatio: 1.08, label: "Judul informasi",
   });
-  const hasEpisode = Boolean(review.episodeCount);
-  const genreWidth = hasEpisode ? 300 : 430;
-  const ratingX = hasEpisode ? 654 : 560;
-  const ratingWidth = hasEpisode ? 340 : 458;
-  const genreLayout = layoutDramaText(review.genre, {
-    width: genreWidth, height: 72, fontSize: 24, minFontSize: 17, maxLines: 2, weight: 700, lineHeightRatio: 1.15, label: "Genre informasi",
-  });
+  const ratingValue = `${review.ratingValue.toFixed(1)} / 10`;
+  const ratingNote = review.ratingType === "editorial" ? "Penilaian PopBeez" : `Per ${review.ratingAsOf}`;
+  const fields: Array<{ label: string; value: string; note: string; symbol: DramaReviewSymbol; accent: string; width: number; fontSize: number }> = [
+    { label: "GENRE", value: review.genre, note: "", symbol: "book", accent: COLORS.pink, width: review.episodeCount ? 310 : 470, fontSize: 21 },
+    ...(review.episodeCount ? [{ label: "EPISODE", value: `${review.episodeCount}`, note: "episode", symbol: "hourglass" as const, accent: COLORS.yellow, width: 220, fontSize: 34 }] : []),
+    { label: review.ratingType === "editorial" ? "SKOR REDAKSI" : `RATING · ${review.ratingSourceLabel!.toLocaleUpperCase("id-ID")}`, value: ratingValue, note: ratingNote, symbol: "star", accent: COLORS.yellow, width: review.episodeCount ? 394 : 470, fontSize: 30 },
+  ];
+  const cardsMarkup = fields.map((field, index) => {
+    const x = 62 + fields.slice(0, index).reduce((sum, item) => sum + item.width + 16, 0);
+    const valueLayout = layoutDramaText(field.value, {
+      width: field.width - 112, height: 68, fontSize: field.fontSize, minFontSize: field.fontSize === 34 ? 27 : 17,
+      maxLines: field.label === "GENRE" ? 2 : 1, weight: 800, lineHeightRatio: 1.12, label: field.label,
+    });
+    const noteMarkup = field.note
+      ? textLines(field.note, x + 103, 603, { maxWidth: field.width - 122, maxHeight: 22, maxLines: 1, size: 13, minSize: 11, fill: COLORS.muted, weight: 700, label: `${field.label} note` })
+      : "";
+    return `${panelCard(x, 448, field.width, 178, field.accent)}
+      ${symbolBadge(field.symbol, x + 22, 496, 70, field.accent, field.accent === COLORS.yellow ? COLORS.pink : COLORS.yellow)}
+      ${textLines(field.label, x + 105, 490, { maxWidth: field.width - 125, maxHeight: 26, maxLines: 1, size: 13, minSize: 11, fill: field.accent, weight: 900, label: "Label informasi" })}
+      ${textFromLayout(valueLayout, x + 105, 548, { fill: COLORS.white, weight: 850 })}${noteMarkup}`;
+  }).join("");
+  const releaseMarkup = review.releaseLabel.trim()
+    ? `${panelCard(62, 646, 956, 78, COLORS.yellow)}${symbolBadge("plot", 78, 660, 50, COLORS.yellow, COLORS.pink)}
+      ${solidText("STATUS / RILIS", 148, 682, 13, COLORS.yellow, 900, "start", "letter-spacing=\"1.2\"")}
+      ${textLines(review.releaseLabel, 324, 687, { maxWidth: 660, maxHeight: 48, maxLines: 2, size: 18, minSize: 14, fill: COLORS.white, weight: 700, label: "Status atau label rilis" })}`
+    : "";
+  const synopsisCardY = review.releaseLabel.trim() ? 750 : 650;
+  const synopsisTextY = synopsisCardY + 116;
   const synopsisLayout = layoutDramaText(review.synopsis, {
-    width: 870, height: 286, fontSize: 29, minFontSize: 20, maxLines: 8, weight: 500, lineHeightRatio: 1.24, label: "Sinopsis",
+    width: 850, height: 270, fontSize: 28, minFontSize: 20, maxLines: 8, weight: 500, lineHeightRatio: 1.22, label: "Sinopsis",
   });
   const sourceLines = [
     `SUMBER FAKTA · ${review.factSourceLabel}`,
     ...(review.ratingType === "external" ? [`RATING EKSTERNAL · ${review.ratingSourceLabel} · ${review.ratingAsOf}`] : []),
     ...(review.poster ? [`KREDIT POSTER · ${review.poster.credit}`] : []),
   ];
-  const synopsisTextY = 824;
-  const sourceY = Math.min(1154, synopsisTextY + synopsisLayout.height + 54);
-  const synopsisRuleBottom = Math.min(1138, synopsisTextY + synopsisLayout.height + 18);
-  const sourceMarkup = sourceLines.map((line, index) => textLines(line, 96, sourceY + index * 25, {
-    maxWidth: 858, maxHeight: 22, maxLines: 1, size: 16, minSize: 13, fill: index === 0 ? COLORS.muted : COLORS.yellow, weight: 700, label: "Informasi sumber",
+  const sourceY = synopsisTextY + synopsisLayout.height + 38;
+  const sourceMarkup = sourceLines.map((line, index) => textLines(line, 130, sourceY + index * 25, {
+    maxWidth: 850, maxHeight: 22, maxLines: 1, size: 14, minSize: 11, fill: index === 0 ? COLORS.muted : COLORS.yellow, weight: 700, label: "Informasi sumber",
   })).join("");
-  const ratingLabel = review.ratingType === "editorial"
-    ? "SKOR REDAKSI · OPINI"
-    : `RATING EKSTERNAL · ${review.ratingSourceLabel!.toLocaleUpperCase("id-ID")}`;
-  const ratingNote = review.ratingType === "editorial" ? "Penilaian PopBeez" : `Per ${review.ratingAsOf}`;
-  const episodeMarkup = review.episodeCount
-    ? `${solidText("EPISODE", 414, 492, 14, COLORS.yellow, 900, "start", "letter-spacing=\"1.4\"")}${solidText(`${review.episodeCount}`, 414, 540, 31, COLORS.white, 800)}`
-    : "";
-  const infoDividers = hasEpisode
-    ? `<path d="M384 458V584M618 458V584" stroke="${COLORS.line}" stroke-width="2"/>`
-    : `<path d="M524 458V584" stroke="${COLORS.line}" stroke-width="2"/>`;
-  const releaseMarkup = review.releaseLabel.trim()
-    ? `${solidText("STATUS / RILIS", 62, 646, 14, COLORS.yellow, 900, "start", "letter-spacing=\"1.4\"")}${textLines(review.releaseLabel, 240, 646, { maxWidth: 760, maxHeight: 36, maxLines: 1, size: 18, minSize: 14, fill: COLORS.white, weight: 700, label: "Status atau label rilis" })}`
-    : "";
-  const synopsisY = 710;
+  const synopsisCardHeight = Math.min(488, Math.max(360, sourceY - synopsisCardY + sourceLines.length * 25 + 22));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     ${brandHeader(2)}${badge("Informasi Utama", 62, 207, 360)}
     ${textFromLayout(titleLayout, 62, 322, { fill: COLORS.white, weight: 900, letterSpacing: -.8 })}
-    ${divider(432, 62, 956, COLORS.pink)}
-    ${solidText("GENRE", 62, 492, 14, COLORS.yellow, 900, "start", "letter-spacing=\"1.4\"")}
-    ${textFromLayout(genreLayout, 62, 540, { fill: COLORS.white, weight: 700 })}
-    ${infoDividers}
-    ${episodeMarkup}
-    ${textLines(ratingLabel, ratingX, 492, { maxWidth: ratingWidth, maxHeight: 38, maxLines: 2, size: 15, minSize: 12, fill: COLORS.yellow, weight: 900, label: "Sumber rating" })}
-    ${solidText(`${review.ratingValue.toFixed(1)} / 10`, ratingX, 540, 31, COLORS.white, 900)}
-    ${textLines(ratingNote, ratingX, 575, { maxWidth: ratingWidth, maxHeight: 28, maxLines: 1, size: 14, minSize: 12, fill: COLORS.muted, weight: 600, label: "Keterangan rating" })}
-    ${releaseMarkup}
-    <path d="M62 ${synopsisY}V${synopsisRuleBottom}" stroke="${COLORS.pink}" stroke-width="8"/>
-    ${solidText("SINOPSIS", 96, 755, 16, COLORS.yellow, 900, "start", "letter-spacing=\"2\"")}
-    ${textFromLayout(synopsisLayout, 96, synopsisTextY, { fill: COLORS.white, weight: 500 })}
+    ${divider(418, 62, 956, COLORS.pink)}
+    ${cardsMarkup}${releaseMarkup}
+    ${panelCard(62, synopsisCardY, 956, synopsisCardHeight, COLORS.pink)}
+    ${symbolBadge("feather", 91, synopsisCardY + 28, 56, COLORS.pink, COLORS.yellow)}
+    ${solidText("SINOPSIS", 166, synopsisCardY + 65, 16, COLORS.yellow, 900, "start", "letter-spacing=\"2\"")}
+    ${textFromLayout(synopsisLayout, 166, synopsisTextY, { fill: COLORS.white, weight: 500 })}
     ${sourceMarkup}
     ${footerMarkup("ILUSTRASI")}
   </svg>`;
@@ -812,51 +920,69 @@ function buildInformationSlide(review: DramaReviewBrief): string {
 
 function buildHighlightsSlide(review: DramaReviewBrief): string {
   const rows = review.highlights.map((item, index) => {
-    const y = 370 + index * 260;
+    const y = 350 + index * 240;
+    const accent = index === 1 ? COLORS.yellow : index === 2 ? COLORS.pinkLight : COLORS.pink;
     const headingLayout = layoutDramaText(item.heading, {
-      width: 796, height: 45, fontSize: 29, minFontSize: 21, maxLines: 1, weight: 900, lineHeightRatio: 1.1, label: `Judul highlight ${index + 1}`,
+      width: 720, height: 44, fontSize: 30, minFontSize: 21, maxLines: 1, weight: 900, lineHeightRatio: 1.08, label: `Judul highlight ${index + 1}`,
     });
     const bodyLayout = layoutDramaText(item.text, {
-      width: 796, height: 118, fontSize: 23, minFontSize: 18, maxLines: 3, weight: 500, lineHeightRatio: 1.22, label: `Uraian highlight ${index + 1}`,
+      width: 720, height: 88, fontSize: 23, minFontSize: 18, maxLines: 3, weight: 500, lineHeightRatio: 1.22, label: `Uraian highlight ${index + 1}`,
     });
-    return `${solidText(String(index + 1).padStart(2, "0"), 66, y + 72, 54, index === 1 ? COLORS.yellow : COLORS.pink, 900)}
-      ${textFromLayout(headingLayout, 178, y + 49, { fill: COLORS.yellow, weight: 900 })}
-      ${textFromLayout(bodyLayout, 178, y + 102, { fill: COLORS.white, weight: 500 })}
-      ${index < 2 ? divider(y + 206, 178, 824, COLORS.line) : ""}`;
+    return `${panelCard(62, y, 956, 226, accent)}
+      ${symbolBadge(item.symbol, 92, y + 65, 96, accent, index === 1 ? COLORS.pink : COLORS.yellow)}
+      ${solidText(`0${index + 1} · SOROTAN REDAKSI`, 226, y + 54, 13, accent, 900, "start", "letter-spacing=\"1.2\"")}
+      ${textFromLayout(headingLayout, 226, y + 96, { fill: COLORS.yellow, weight: 900 })}
+      ${textFromLayout(bodyLayout, 226, y + 143, { fill: COLORS.white, weight: 500 })}`;
   }).join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     ${brandHeader(3)}${badge("Alasan Menonton", 62, 207, 386)}
     ${solidText("TIGA HAL YANG MENARIK", 62, 326, 37, COLORS.white, 800, "start", "letter-spacing=\".8\"")}
-    ${rows}${footerMarkup("ILUSTRASI")}
+    ${rows}
+    <path d="M62 1092H1018" stroke="${COLORS.yellow}" stroke-opacity=".32" stroke-width="2"/>
+    ${solidText("SOROTAN EDITORIAL · 3 POIN", 62, 1130, 14, COLORS.muted, 800, "start", "letter-spacing=\"1.6\"")}
+    ${symbolBadge(review.highlights[0]!.symbol, 786, 1070, 66, COLORS.pink, COLORS.yellow)}
+    ${symbolBadge(review.highlights[1]!.symbol, 868, 1070, 66, COLORS.yellow, COLORS.pink)}
+    ${symbolBadge(review.highlights[2]!.symbol, 950, 1070, 66, COLORS.pinkLight, COLORS.yellow)}
+    ${footerMarkup("ILUSTRASI")}
   </svg>`;
 }
 
 function buildAnalysisSlide(review: DramaReviewBrief): string {
   const analysisLayout = layoutDramaText(review.analysis, {
-    width: 928, height: 330, fontSize: 31, minFontSize: 22, maxLines: 8, weight: 600, lineHeightRatio: 1.25, label: "Analisis redaksi",
+    width: 810, height: 270, fontSize: 29, minFontSize: 22, maxLines: 8, weight: 600, lineHeightRatio: 1.22, label: "Analisis redaksi",
   });
   const hasCaveat = Boolean(review.caveat.trim());
+  const cardWidth = hasCaveat ? 464 : 956;
+  const textWidth = cardWidth - 70;
   const strengthLayout = layoutDramaText(review.strength, {
-    width: hasCaveat ? 405 : 890, height: 228, fontSize: 24, minFontSize: 18, maxLines: 6, weight: 600, lineHeightRatio: 1.24, label: "Kekuatan utama",
+    width: textWidth, height: 178, fontSize: 23, minFontSize: 17, maxLines: 6, weight: 600, lineHeightRatio: 1.2, label: "Kekuatan utama",
   });
   const caveatLayout = hasCaveat ? layoutDramaText(review.caveat, {
-    width: 405, height: 228, fontSize: 24, minFontSize: 18, maxLines: 6, weight: 600, lineHeightRatio: 1.24, label: "Catatan redaksi",
+    width: textWidth, height: 178, fontSize: 23, minFontSize: 17, maxLines: 6, weight: 600, lineHeightRatio: 1.2, label: "Catatan redaksi",
   }) : null;
-  const analysisTextY = 424;
-  const sectionDividerY = Math.min(780, Math.max(660, analysisTextY + analysisLayout.height + 52));
-  const sectionHeadingY = sectionDividerY + 55;
-  const lowerTextY = sectionDividerY + 108;
-  const analysisAccentBottom = Math.min(sectionDividerY - 24, analysisTextY + analysisLayout.height + 28);
-  const columnDividerBottom = Math.min(1154, lowerTextY + Math.max(strengthLayout.height, caveatLayout?.height ?? 0) + 32);
+  const strengthX = 62;
+  const caveatX = hasCaveat ? 554 : 62;
+  const lowerY = 796;
+  const lowerHeight = 340;
+  const strengthMarkup = `${panelCard(strengthX, lowerY, cardWidth, lowerHeight, COLORS.yellow)}
+    ${symbolBadge("star", strengthX + 24, lowerY + 28, 64, COLORS.yellow, COLORS.pink)}
+    ${solidText("KEKUATAN", strengthX + 108, lowerY + 69, 15, COLORS.yellow, 900, "start", "letter-spacing=\"1.6\"")}
+    ${textFromLayout(strengthLayout, strengthX + 32, lowerY + 145, { fill: COLORS.white, weight: 600 })}`;
+  const caveatMarkup = hasCaveat
+    ? `${panelCard(caveatX, lowerY, cardWidth, lowerHeight, COLORS.pink)}
+      ${symbolBadge("hourglass", caveatX + 24, lowerY + 28, 64, COLORS.pink, COLORS.yellow)}
+      ${solidText("CATATAN", caveatX + 108, lowerY + 69, 15, COLORS.pinkLight, 900, "start", "letter-spacing=\"1.6\"")}
+      ${textFromLayout(caveatLayout!, caveatX + 32, lowerY + 145, { fill: COLORS.white, weight: 600 })}`
+    : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     ${brandHeader(4)}${badge("Analisis Redaksi", 62, 207, 380)}
-    ${solidText("APA YANG MENONJOL?", 62, 326, 38, COLORS.white, 800)}
-    <path d="M62 380H72V${analysisAccentBottom}H62Z" fill="${COLORS.pink}"/>
-    ${textFromLayout(analysisLayout, 105, analysisTextY, { fill: COLORS.white, weight: 600 })}
-    ${divider(sectionDividerY, 62, 956, COLORS.pink)}
-    ${solidText("KEKUATAN", 62, sectionHeadingY, 17, COLORS.yellow, 900, "start", "letter-spacing=\"1.7\"")}
-    ${textFromLayout(strengthLayout, 62, lowerTextY, { fill: COLORS.white, weight: 600 })}
-    ${hasCaveat ? `<path d="M540 ${sectionDividerY + 42}V${columnDividerBottom}" stroke="${COLORS.line}" stroke-width="2"/>${solidText("CATATAN", 584, sectionHeadingY, 17, COLORS.pinkLight, 900, "start", "letter-spacing=\"1.7\"")}${textFromLayout(caveatLayout!, 584, lowerTextY, { fill: COLORS.white, weight: 600 })}` : ""}
+    ${solidText("ANALISIS POPBEEZ", 62, 326, 38, COLORS.white, 900, "start", "letter-spacing=\".8\"")}
+    ${panelCard(62, 366, 956, 410, COLORS.pink)}
+    ${symbolBadge("feather", 87, 407, 66, COLORS.pink, COLORS.yellow)}
+    ${solidText("PANDANGAN REDAKSI", 176, 450, 14, COLORS.yellow, 900, "start", "letter-spacing=\"1.7\"")}
+    <text x="88" y="568" fill="${COLORS.pink}" font-family="DejaVu Sans, Arial, sans-serif" font-size="108" font-weight="900">“</text>
+    ${textFromLayout(analysisLayout, 176, 502, { fill: COLORS.white, weight: 600 })}
+    ${strengthMarkup}${caveatMarkup}
     ${footerMarkup("ILUSTRASI")}
   </svg>`;
 }
@@ -864,39 +990,51 @@ function buildAnalysisSlide(review: DramaReviewBrief): string {
 function buildVerdictSlide(review: DramaReviewBrief): string {
   const verdictLabel = review.verdict === "recommended" ? "LAYAK DITONTON" : review.verdict === "watchlist" ? "MASUK WATCHLIST" : "LEWATI DULU";
   const verdictLayout = layoutDramaText(verdictLabel, {
-    width: 940, height: 178, fontSize: 76, minFontSize: 54, maxLines: 2, weight: 900, lineHeightRatio: 1.02, label: "Verdict",
+    width: 710, height: 150, fontSize: 72, minFontSize: 52, maxLines: 2, weight: 900, lineHeightRatio: 1.02, label: "Verdict",
   });
   const reasonLayout = layoutDramaText(review.verdictCopy, {
-    width: 890, height: 190, fontSize: 29, minFontSize: 21, maxLines: 5, weight: 600, lineHeightRatio: 1.25, label: "Alasan verdict",
+    width: 742, height: 146, fontSize: 27, minFontSize: 20, maxLines: 5, weight: 600, lineHeightRatio: 1.2, label: "Alasan verdict",
   });
   const audienceLayout = layoutDramaText(review.audienceFit, {
-    width: 870, height: 120, fontSize: 25, minFontSize: 18, maxLines: 3, weight: 700, lineHeightRatio: 1.2, label: "Rekomendasi penonton",
+    width: 742, height: 110, fontSize: 25, minFontSize: 18, maxLines: 4, weight: 700, lineHeightRatio: 1.18, label: "Rekomendasi penonton",
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     ${brandHeader(5)}${badge("Verdict PopBeez", 62, 207, 365)}
-    ${textFromLayout(verdictLayout, 62, 380, { fill: COLORS.yellow, weight: 900, letterSpacing: -1 })}
-    ${divider(574, 62, 956, COLORS.pink)}
-    ${solidText("ALASAN REDAKSI", 62, 635, 17, COLORS.pinkLight, 900, "start", "letter-spacing=\"1.7\"")}
-    ${textFromLayout(reasonLayout, 62, 696, { fill: COLORS.white, weight: 600 })}
-    <path d="M62 928H72V1120H62Z" fill="${COLORS.yellow}"/>
-    ${solidText("REKOMENDASI UNTUK", 100, 968, 16, COLORS.yellow, 900, "start", "letter-spacing=\"1.5\"")}
-    ${textFromLayout(audienceLayout, 100, 1024, { fill: COLORS.white, weight: 700 })}
+    ${textFromLayout(verdictLayout, 62, 394, { fill: COLORS.yellow, weight: 900, letterSpacing: -1.2 })}
+    <circle cx="882" cy="410" r="94" fill="#221A21" stroke="${COLORS.pink}" stroke-width="4"/>
+    <circle cx="882" cy="410" r="77" fill="none" stroke="${COLORS.yellow}" stroke-opacity=".55" stroke-width="2"/>
+    ${starBurst(882, 410, 62, 45, 12, COLORS.yellow)}
+    <g transform="translate(832 360)">${symbolGlyph("star", COLORS.pink)}</g>
+    ${panelCard(62, 554, 956, 286, COLORS.pink)}
+    ${symbolBadge("feather", 94, 636, 94, COLORS.pink, COLORS.yellow)}
+    ${solidText("ALASAN REDAKSI", 222, 626, 15, COLORS.yellow, 900, "start", "letter-spacing=\"1.7\"")}
+    ${textFromLayout(reasonLayout, 222, 684, { fill: COLORS.white, weight: 600 })}
+    ${panelCard(62, 872, 956, 258, COLORS.yellow)}
+    ${symbolBadge("heart", 94, 950, 88, COLORS.yellow, COLORS.pink)}
+    ${solidText("COCOK UNTUK", 222, 946, 15, COLORS.yellow, 900, "start", "letter-spacing=\"1.7\"")}
+    ${textFromLayout(audienceLayout, 222, 1002, { fill: COLORS.white, weight: 700 })}
     ${footerMarkup("ILUSTRASI")}
   </svg>`;
 }
 
 function buildCommentSlide(review: DramaReviewBrief): string {
   const questionLayout = layoutDramaText(review.question, {
-    width: 890, height: 300, fontSize: 48, minFontSize: 32, maxLines: 4, weight: 800, lineHeightRatio: 1.17, label: "Pertanyaan komentar",
+    width: 760, height: 280, fontSize: 46, minFontSize: 31, maxLines: 4, weight: 800, lineHeightRatio: 1.17, label: "Pertanyaan komentar",
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
     ${brandHeader(6)}${badge("Giliran Beezers", 62, 207, 382)}
     ${solidText("APA PENDAPATMU?", 62, 374, 67, COLORS.yellow, 900, "start", "letter-spacing=\"-1\"")}
-    <text x="63" y="525" fill="${COLORS.pink}" font-family="DejaVu Sans, Arial, sans-serif" font-size="118" font-weight="900">“</text>
-    ${textFromLayout(questionLayout, 94, 632, { fill: COLORS.white, weight: 800 })}
-    <path d="M62 930H1018" stroke="${COLORS.pink}" stroke-width="4"/>
-    ${solidText("TULIS PENDAPATMU DI KOLOM KOMENTAR", 62, 1000, 22, COLORS.white, 900, "start", "letter-spacing=\".8\"")}
-    ${solidText("Sampai jumpa di review berikutnya, Beezers!", 62, 1066, 20, COLORS.yellow, 700)}
+    ${panelCard(62, 422, 956, 474, COLORS.pink)}
+    ${chatBadge(96, 470, 106)}
+    ${solidText("PERTANYAAN UNTUK BEEZERS", 232, 514, 15, COLORS.yellow, 900, "start", "letter-spacing=\"1.8\"")}
+    <path d="M232 543H946" stroke="${COLORS.pink}" stroke-opacity=".52" stroke-width="2"/>
+    ${textFromLayout(questionLayout, 232, 616, { fill: COLORS.white, weight: 800 })}
+    <path d="M232 820H370L395 844V820H946" fill="none" stroke="${COLORS.pink}" stroke-opacity=".56" stroke-width="3" stroke-linejoin="round"/>
+    ${panelCard(62, 936, 956, 184, COLORS.yellow)}
+    ${chatBadge(91, 976, 105)}
+    ${solidText("TULIS PENDAPATMU", 224, 1002, 16, COLORS.yellow, 900, "start", "letter-spacing=\"1.7\"")}
+    ${textLines("Di kolom komentar, Beezers!", 224, 1052, { maxWidth: 730, maxHeight: 45, maxLines: 1, size: 30, minSize: 22, fill: COLORS.white, weight: 800, label: "Ajakan komentar" })}
+    ${solidText("Sampai jumpa di review berikutnya.", 224, 1090, 17, COLORS.muted, 700)}
     ${footerMarkup("ILUSTRASI")}
   </svg>`;
 }
@@ -944,10 +1082,18 @@ export async function renderDramaReviewCarousel(
   }
   if (review.poster && options.heroIllustration) throw new Error("Pilih poster atau ilustrasi AI sebagai visual utama, bukan keduanya.");
 
-  const vectorAsset = review.poster || options.heroIllustration
+  const vectorAsset = options.heroIllustration
     ? null
     : await sharp(Buffer.from(cinematicHeroSvg(review))).png().toBuffer();
   const sourceAsset = review.poster ? options.posterJpeg! : options.heroIllustration?.bytes ?? vectorAsset!;
+  const ambientAsset = options.heroIllustration?.bytes ?? vectorAsset!;
+  const ambientJpeg = await sharp(ambientAsset)
+    .resize(DRAMA_REVIEW_WIDTH, DRAMA_REVIEW_HEIGHT, { fit: "cover", position: "attention" })
+    .blur(28)
+    .modulate({ brightness: 0.84, saturation: 0.72 })
+    .jpeg({ quality: 76, mozjpeg: true })
+    .toBuffer();
+  const ambientArtwork = `data:image/jpeg;base64,${ambientJpeg.toString("base64")}`;
   const heroImage = await normalizeCoverAsset(sourceAsset, review.poster ? "Poster" : "Ilustrasi cover", review.poster ? 5_000_000 : 4_000_000);
   const heroImageSha256 = createHash("sha256").update(heroImage).digest("hex");
   const [logo] = await Promise.all([bundledLogo(), ensureBundledFonts()]);
@@ -958,7 +1104,7 @@ export async function renderDramaReviewCarousel(
   const slideLabels = ["Cover", "Informasi utama", "Alasan menonton", "Analisis PopBeez", "Verdict", "Pertanyaan Beezers"];
   const slides = await Promise.all(Array.from({ length: DRAMA_REVIEW_SLIDE_COUNT }, async (_, index) => {
     const number = index + 1;
-    const base = await sharp(Buffer.from(backdropSvg(review.atmosphere, number))).png().toBuffer();
+    const base = await sharp(Buffer.from(backdropSvg(review.atmosphere, number, number === 1 ? undefined : ambientArtwork))).png().toBuffer();
     const layers: Array<{ input: Buffer; left: number; top: number }> = [];
     if (number === 1) {
       const hero = DRAMA_REVIEW_DESIGN_TOKENS.layout.hero;
@@ -996,7 +1142,10 @@ export async function renderDramaReviewCarousel(
         heroPromptSha256: options.heroIllustration.promptSha256,
       } : {}),
       posterUsed: Boolean(review.poster),
-      ...(review.poster ? { posterCredit: review.poster.credit, posterRightsStatus: review.poster.rights.rightsStatus } : {}),
+      ...(review.poster ? {
+        posterCredit: review.poster.credit,
+        ...(review.poster.rights ? { posterRightsStatus: review.poster.rights.rightsStatus } : {}),
+      } : {}),
       illustrationLabel: "ILUSTRASI",
       requiresHumanReview: true,
       commercialTermsReviewRequired: Boolean(options.heroIllustration),

@@ -75,7 +75,27 @@ test("drama review brief is strict, source-backed, single-title copy", () => {
   assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, factSourceUrl: "https://example.com/mock" }).success, false);
   assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, factSourceLabel: "CONTOH sumber" }).success, false);
   assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, ratingType: "external" }).success, false);
-  assert.equal(dramaReviewBriefSchema.safeParse({ ...sampleReview, poster: { ...clearedPoster, rights: { ...clearedPoster.rights, sourceUrl: "https://www.imdb.com/" } } }).success, false);
+});
+
+test("poster cover needs only its image URL and derives provenance attribution automatically", () => {
+  const posterOnly = parseDramaReviewBrief({
+    ...sampleReview,
+    poster: { imageUrl: "https://cdn.netflix.com/images/poster-review.jpg" },
+  });
+  assert.equal(posterOnly.poster?.sourceUrl, "https://cdn.netflix.com/images/poster-review.jpg");
+  assert.equal(posterOnly.poster?.credit, "cdn.netflix.com");
+  assert.equal(posterOnly.poster?.rights, undefined);
+  const attributedFromImageHost = parseDramaReviewBrief({
+    ...sampleReview,
+    poster: {
+      imageUrl: "https://cdn.netflix.com/images/poster-review.jpg",
+      sourceUrl: "https://www.netflix.com/tudum/poster-page",
+      credit: "Kredit yang diisi manual",
+    },
+  });
+  assert.equal(attributedFromImageHost.poster?.sourceUrl, "https://cdn.netflix.com/images/poster-review.jpg");
+  assert.equal(attributedFromImageHost.poster?.credit, "cdn.netflix.com");
+  assert.ok(buildDramaReviewSourceComment(posterOnly).includes("Sumber poster (cdn.netflix.com): https://cdn.netflix.com/images/poster-review.jpg"));
 });
 
 test("external ratings require an attributed source and date/period", () => {
@@ -91,7 +111,7 @@ test("external ratings require an attributed source and date/period", () => {
   assert.equal(dramaReviewBriefSchema.safeParse({ ...external, ratingAsOf: "BELUM TERVERIFIKASI" }).success, false);
 });
 
-test("poster rights fail closed until commercial permission, proof, review, and all carousel scopes are recorded", () => {
+test("generic commercial asset-rights checks fail closed unless permission, proof, review, and all scopes are recorded", () => {
   assert.deepEqual(checkCommercialEditorialAssetRights(clearedPoster.rights, { now, requiredUses: COMMERCIAL_REVIEW_CAROUSEL_USES }), { allowed: true, reasons: [] });
   const noInstagram = { ...clearedPoster.rights, permittedUses: ["facebook_publish", "blob_storage", "carousel_derivative"] };
   const partial = checkCommercialEditorialAssetRights(noInstagram, { now, requiredUses: COMMERCIAL_REVIEW_CAROUSEL_USES });
@@ -111,7 +131,7 @@ test("review renderer creates six portrait slides and uses an optional poster on
   assert.equal(original.provenance.posterUsed, false);
   assert.equal(withPoster.provenance.posterUsed, true);
   assert.equal(withPoster.provenance.posterRightsStatus, "cleared");
-  assert.deepEqual(withPoster.provenance.sourceUrls, [sampleReview.factSourceUrl, clearedPoster.sourceUrl]);
+  assert.deepEqual(withPoster.provenance.sourceUrls, [sampleReview.factSourceUrl, clearedPoster.imageUrl]);
   assert.notDeepEqual(withPoster.slides[0]?.image, original.slides[0]?.image, "cover changes when the supplied poster is included");
   for (const slide of withPoster.slides) {
     const metadata = await sharp(slide.image).metadata();
@@ -188,6 +208,7 @@ test("long cover hooks get a provenance-ready rewrite suggestion or fail closed"
 test("AI illustration prompt creates an asset only and receives genre style rather than review copy", async () => {
   const style = inferDramaReviewGenreStyle("Romance, Period");
   assert.equal(style, "romance");
+  assert.equal(inferDramaReviewGenreStyle("Sejarah, Romansa, Misteri, dan Perang"), "period");
   const prompt = buildDramaReviewIllustrationPrompt({ genreStyle: style, atmosphere: "palace" });
   assert.match(prompt, /premium cinematic editorial illustration asset/i);
   assert.match(prompt, /No text, letters, numbers, logos, ratings, labels, frames/i);
