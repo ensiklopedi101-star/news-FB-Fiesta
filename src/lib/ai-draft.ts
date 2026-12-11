@@ -1,4 +1,5 @@
 import { composeCaption, composeEditorialSinglePostCaption, composeRoundupCaption, isUntranslatedRoundupHeadline, normalizeBrand, stripMarkdownBold } from "@/lib/caption";
+import { hasExplicitEditorialOpinion } from "@/lib/originality";
 import type { EditorialVoice } from "@/lib/editorial-voices";
 
 export type ValidatedDraft = {
@@ -347,6 +348,9 @@ export function validateAndRepairDraft(
     if (rawTake.length < 55) {
       throw new Error("Validasi draf AI gagal: pengantar editorial roundup kurang memberi sudut pandang.");
     }
+    if (!hasExplicitEditorialOpinion(rawTake)) {
+      throw new Error("Validasi draf AI gagal: take roundup harus menyatakan opini redaksi secara eksplisit, mis. ‘Menurut PopBeez…’ atau ‘PopBeez rasa…’.");
+    }
     const spokenTake = normalizeBrand(clampAtBoundary(rawTake, 220));
 
     const rawNarration = typeof data.narration === "string"
@@ -409,6 +413,9 @@ export function validateAndRepairDraft(
     const context = cleanField(data.context, "context", 35, 300);
     const keyInformation = cleanField(data.keyInformation, "keyInformation", 45, 320);
     const editorialInsight = cleanField(data.editorialInsight, "editorialInsight", 60, 280);
+    if (!hasExplicitEditorialOpinion(editorialInsight)) {
+      throw new Error("Validasi draf AI gagal: editorialInsight harus memuat opini redaksi yang jelas, mis. ‘Menurut PopBeez…’ atau ‘PopBeez rasa…’.");
+    }
     let cta = cleanField(data.cta, "cta", 20, 140);
     if (!cta.endsWith("?")) cta = `${cta.replace(/[.!…]+$/g, "").trim()}?`;
 
@@ -455,6 +462,9 @@ export function validateAndRepairDraft(
   const rawTake = typeof data.take === "string" ? stripMarkdownBold(data.take) : "";
   if (rawTake.length < 35) {
     throw new Error("Validasi draf AI gagal: opini redaksi (take) kurang dari 35 karakter.");
+  }
+  if (!hasExplicitEditorialOpinion(rawTake)) {
+    throw new Error("Validasi draf AI gagal: take harus menyatakan opini redaksi secara eksplisit, mis. ‘Menurut PopBeez…’ atau ‘PopBeez rasa…’.");
   }
 
   if (!rawQuestion) {

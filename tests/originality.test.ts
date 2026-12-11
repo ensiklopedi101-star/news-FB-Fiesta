@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   minimumOriginalityScore,
   originalityBlocked,
+  hasExplicitEditorialOpinion,
   originalityLabel,
   originalityMaxAttempts,
   scoreOriginality,
@@ -26,6 +27,22 @@ test("judul sumber yang sengaja dipertahankan pada roundup tidak dihitung sebaga
   assert.ok(report.longestRun < 8, `longestRun=${report.longestRun}`);
   assert.equal(report.signals.noVerbatim, true);
   assert.match(stripHeadlineFromSourceText(headline, scrapedBody), /Isi artikel membahas rincian lain/);
+});
+
+test("opini redaksi harus memiliki penanda sikap yang eksplisit, bukan transisi netral", () => {
+  assert.equal(hasExplicitEditorialOpinion("Menurut kami, keputusan ini memberi ruang untuk cerita yang lebih matang."), true);
+  assert.equal(hasExplicitEditorialOpinion("PopBeez rasa pilihan ini lebih masuk akal bagi penonton."), true);
+  assert.equal(hasExplicitEditorialOpinion("Menariknya, keputusan ini memberi ruang untuk cerita yang lebih matang."), false);
+  assert.equal(hasExplicitEditorialOpinion("Justru keputusan ini memberi ruang untuk cerita yang lebih matang."), false);
+
+  const report = scoreOriginality({
+    caption: "Menariknya, keputusan ini memberi ruang untuk cerita yang lebih matang dan berdampak bagi penonton. Karena itu, strategi ini punya konsekuensi jangka panjang bagi serial berikutnya.",
+    take: "Menariknya, keputusan ini memberi ruang untuk cerita yang lebih matang dan berdampak bagi penonton.",
+    question: "Bagian apa yang paling kamu tunggu dari kelanjutan ceritanya nanti?",
+    sourceText,
+  });
+  assert.equal(report.signals.opinion, false);
+  assert.ok(report.reasons.some((reason) => /opini redaksi/i.test(reason)));
 });
 
 test("caption yang menyalin sumber ditahan", () => {
