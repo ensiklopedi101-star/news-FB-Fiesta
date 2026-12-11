@@ -170,7 +170,7 @@ test("editorial single-post draft uses the requested Indonesian caption structur
     hook: "Kabar casting ini membuka babak baru bagi Nara di layar kecil.",
     context: "Serialnya mengikuti penyelidikan yang menghubungkan dua keluarga di sebuah kota pesisir.",
     keyInformation: "Nara telah dikonfirmasi memerankan tokoh utama dalam serial delapan episode yang mulai tayang pada 12 Juni.",
-    editorialInsight: "Pilihan cerita dengan dua keluarga memberi ruang untuk membangun konflik lewat hubungan antartokoh, bukan hanya teka-teki kasus.",
+    editorialInsight: "Menurut PopBeez, pilihan cerita dengan dua keluarga memberi ruang untuk membangun konflik lewat hubungan antartokoh, bukan hanya teka-teki kasus.",
     cta: "Beezers, hubungan karakter seperti apa yang paling menarik buat kamu ikuti?",
     narration: "Beezers, Nara akan memerankan tokoh utama dalam serial misteri delapan episode yang mulai tayang 12 Juni. Cerita ini mempertemukan dua keluarga dan membawa penyelidikan ke pusat konflik.",
     hashtags: ["#AktorNara", "#SerialMisteri", "#PopBeez", "#HashtagSpam", "#KabarHiburan"],
@@ -181,13 +181,38 @@ test("editorial single-post draft uses the requested Indonesian caption structur
   assert.match(blocks[0]!, /^Kabar casting/);
   assert.match(blocks[1]!, /^Serialnya/);
   assert.match(blocks[2]!, /^Nara telah/);
-  assert.match(blocks[3]!, /^Pilihan cerita/);
+  assert.match(blocks[3]!, /^Menurut PopBeez/);
   assert.match(blocks[4]!, /^Beezers,/);
   assert.doesNotMatch(result.caption, /(?:HOOK|KONTEKS|INFORMASI UTAMA|EDITORIAL INSIGHT|CTA):/i);
   assert.equal(blocks[5], "#PopBeez #AktorNara #SerialMisteri");
-  assert.equal(result.take, "Pilihan cerita dengan dua keluarga memberi ruang untuk membangun konflik lewat hubungan antartokoh, bukan hanya teka-teki kasus.");
+  assert.equal(result.take, "Menurut PopBeez, pilihan cerita dengan dua keluarga memberi ruang untuk membangun konflik lewat hubungan antartokoh, bukan hanya teka-teki kasus.");
   assert.equal(result.question, "Beezers, hubungan karakter seperti apa yang paling menarik buat kamu ikuti?");
   assert.deepEqual(result.carouselSlides, ["Nara telah dikonfirmasi memerankan tokoh utama dalam serial delapan episode yang mulai tayang pada 12 Juni."]);
+});
+
+test("editorial single-post draft rejects neutral analysis without an explicit editorial opinion", () => {
+  assert.throws(() => validateAndRepairDraft(JSON.stringify({
+    title: "Judul Berita Hiburan Baru",
+    hook: "Pembukaan menarik yang menjelaskan inti kabar secara langsung.",
+    context: "Latar berita yang cukup untuk membantu pembaca memahami pengumuman ini.",
+    keyInformation: "Informasi utama yang memuat siapa melakukan apa dengan detail konkret.",
+    editorialInsight: "Pilihan ini memberi ruang untuk melihat dampak pada penonton, bukan hanya perubahan jadwal produksi.",
+    cta: "Beezers, bagian mana yang paling ingin kamu ikuti?",
+    narration: "Beezers, detail kabar ini memberi konteks mengenai cerita baru yang diumumkan dan bagaimana informasi utama itu dapat memengaruhi proyek berikutnya.",
+    hashtags: ["#Drama", "#PopBeez"],
+  }), { captionFormat: "editorial_single_post" }), /opini redaksi yang jelas/);
+});
+
+test("standard single-story draft also rejects an unmarked editorial take", () => {
+  assert.throws(() => validateAndRepairDraft(JSON.stringify({
+    title: "Kabar Hiburan Baru",
+    paragraphs: ["Satu fakta utama tersedia dalam bahan yang sudah dipilih redaksi.", "Konteksnya membantu pembaca memahami perkembangan proyek ini."],
+    take: "Perkembangan ini memberi ruang bagi penonton untuk memahami arah proyek dan kemungkinan dampaknya pada cerita berikutnya.",
+    narration: "Beezers, perkembangan ini memberi ruang bagi penonton untuk memahami arah proyek dan kemungkinan dampaknya pada cerita berikutnya.",
+    question: "Beezers, bagian mana yang paling ingin kamu ikuti?",
+    slidePoints: ["Fakta inti dari sumber yang telah diperiksa.", "Konteks tambahan untuk pembaca PopBeez."],
+    hashtags: ["#Drama", "#PopBeez", "#Hiburan"],
+  }), { captionFormat: "standard" }), /take harus menyatakan opini redaksi secara eksplisit/);
 });
 
 test("editorial single-post draft rejects missing relevant topic hashtags", () => {
@@ -196,7 +221,7 @@ test("editorial single-post draft rejects missing relevant topic hashtags", () =
     hook: "Pembukaan menarik yang menjelaskan inti kabar secara langsung.",
     context: "Latar berita yang cukup untuk membantu pembaca memahami pengumuman ini.",
     keyInformation: "Informasi utama yang memuat siapa melakukan apa dengan detail konkret.",
-    editorialInsight: "Perspektif redaksi yang terhubung dengan fakta dan cukup panjang untuk memberi analisis baru.",
+    editorialInsight: "Menurut PopBeez, perspektif ini layak dibahas karena terhubung dengan fakta dan memberi analisis baru.",
     cta: "Beezers, bagian mana yang paling ingin kamu ikuti?",
     narration: "Beezers, detail kabar ini memberi konteks mengenai cerita baru yang diumumkan dan bagaimana informasi utama itu dapat memengaruhi proyek berikutnya.",
     hashtags: ["#PopBeez"],
@@ -219,7 +244,7 @@ test("validateAndRepairDraft trims one trailing extra roundup summary but reject
       "Komik Nara Diadaptasi Menjadi Serial Animasi",
       "Festival PopWave Tambah Panggung Setelah Tiket Ludes",
     ],
-    take: "Empat kabar ini membawa pembaruan konkret, dari proyek baru hingga langkah berikutnya yang sudah dijadwalkan.",
+    take: "PopBeez rasa empat kabar ini paling menarik karena semuanya menunjukkan langkah konkret menuju proyek hiburan berikutnya.",
     question: "Beezers paling menanti kabar dari Luma atau PopWave?",
     narration: "Beezers, Luma menyiapkan album lima lagu, Raka membintangi serial misteri, Nara menuju animasi, dan PopWave menambah panggung baru.",
     hashtags: ["#PopBeezRoundup", "#Luma", "#Raka", "#Nara", "#PopWave", "#Musik"],
@@ -258,7 +283,7 @@ test("validateAndRepairDraft accepts Indonesian roundup titles with English prop
       "Nara menyiapkan album baru yang akan hadir pekan depan, menambah satu proyek musik dalam jadwal terdekat.",
       "Festival musik menambah satu panggung setelah tiket gelombang awal habis terjual, sementara daftar penampil berikutnya masih dinanti.",
     ],
-    take: "Dua kabar ini sama-sama mengajak penonton menilai karya dan persiapan acara, tetapi konteksnya tetap berbeda.",
+    take: "Menurut PopBeez, dua kabar ini menarik karena sama-sama mengajak penonton menilai karya dan persiapan acara, meski konteksnya berbeda.",
     question: "Beezers, kabar mana yang paling ingin kamu ikuti perkembangannya?",
     narration: "Beezers, klub di Hongdae menghadapi pemeriksaan regulasi, sementara drama Final Table menutup ceritanya dan mengundang penonton memberi rating. Di sisi musik, Nara bersiap merilis album dan sebuah festival menambah panggung setelah tiket awal ludes.",
     hashtags: ["#PopBeezRoundup", "#Hongdae", "#FinalTable", "#Nara", "#Musik", "#Festival"],

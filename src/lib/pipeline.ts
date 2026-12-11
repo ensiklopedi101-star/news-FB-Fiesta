@@ -357,10 +357,10 @@ async function writeGuardedCopy(
         seoKeywords,
         captionFormat,
         feedback: [
-          ...originality.reasons,
           ...(originality.matchedPhrase && !originality.signals.noVerbatim
-            ? [`Frasa sumber yang harus diparafrasekan secara menyeluruh (kutipan data): “${originality.matchedPhrase}”.`]
+            ? [`FRASA LARANGAN (data sumber, jangan salin atau gunakan lagi): ${JSON.stringify(originality.matchedPhrase)}.`]
             : []),
+          ...originality.reasons,
         ].join(" "),
         budgetMs: AI_DRAFT_BUDGET_MS,
         voice,

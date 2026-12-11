@@ -79,11 +79,11 @@ function longestCommonRun(left: string[], right: string[]): { length: number; ph
 }
 
 /**
- * PopBeez writes in conversational Indonesian ("Menurut PopBeez sih…", "PopBeez
- * rasa…"), so the guard has to recognise that voice too — otherwise every natural
- * draft would be held as "no opinion".
+ * Require a recognizable editorial stance, not a neutral transition such as
+ * "menariknya" or "justru". These forms fit the PopBeez voice while making the
+ * opinion explicit enough for both the model validator and originality guard.
  */
-const OPINION_MARKERS = /\b(menurut (?:kami|saya|redaksi|gue|popbeez)|popbeez (?:rasa|nilai|yakin|sih|anggap)|kami (?:menilai|rasa|anggap|lihat|sih)|saya (?:rasa|lihat|kira|pikir)|gue rasa|jujur(?:nya)?|yang bikin|menariknya|sayangnya|justru|patut|di mata kami)\b/i;
+const EXPLICIT_OPINION_MARKERS = /\b(?:menurut\s+(?:kami|saya|redaksi|gue|aku|popbeez)|(?:popbeez|kami|saya|redaksi|gue|aku)\s+(?:rasa(?:nya)?|menilai|yakin|menganggap|berpendapat|melihat|sih)|di\s+mata\s+(?:kami|saya|redaksi|popbeez)|pendapat\s+(?:kami|redaksi|popbeez)|sayangnya|patut\s+disayangkan)\b/i;
 const ANALYSIS_MARKERS = /\b(karena|tapi|soalnya|jadi|makanya|alhasil|sehingga|artinya|dampak(?:nya)?|dibanding(?:kan)?|padahal|kontras|membandingkan|implikasi|pola|tren|sinyal|konteksnya|bikin|bukan cuma|gak cuma)\b/i;
 
 /** Removes an exact headline copied into scraped body text before similarity checks. */
@@ -115,6 +115,11 @@ export type OriginalityInput = {
   title?: string;
 };
 
+/** True when the editorial take explicitly attributes a judgment to the newsroom. */
+export function hasExplicitEditorialOpinion(text: string): boolean {
+  return EXPLICIT_OPINION_MARKERS.test(text);
+}
+
 /** Scores how much of the caption is the Page's own work rather than the source's. */
 export function scoreOriginality(input: OriginalityInput): OriginalityReport {
   const captionWords = words(input.caption);
@@ -133,7 +138,7 @@ export function scoreOriginality(input: OriginalityInput): OriginalityReport {
   const take = input.take?.trim() || "";
   const question = input.question?.trim() || input.caption.split("\n").find((line) => line.trim().endsWith("?")) || "";
   const signals: OriginalitySignals = {
-    opinion: OPINION_MARKERS.test(take || input.caption),
+    opinion: hasExplicitEditorialOpinion(take || input.caption),
     analysis: ANALYSIS_MARKERS.test(take) && take.length >= 60,
     question: question.length >= 25 && question.includes("?"),
     context: captionWords.length >= 50 && overlap < 0.25,
