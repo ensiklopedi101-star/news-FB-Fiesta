@@ -61,7 +61,7 @@ async function preview(value: unknown) {
   try {
     bio.facts = await Promise.all(bio.facts.map(async (fact, index) => ({
       ...fact,
-      imageUrl: await storeArticleImageInBlob(`${draftId}-bio-${index + 1}`, fact.imageUrl, manualImageReferer(fact.imageUrl)) ?? fact.imageUrl,
+      imageUrl: await storeArticleImageInBlob(`${draftId}-bio-${index + 1}`, fact.imageUrl, manualImageReferer(fact.imageUrl), { feature: "artist-bio" }) ?? fact.imageUrl,
     })));
     const images = await renderArtistBioPreview(bio);
     const draft = await saveEditorialDraft({ id: draftId, kind: "artis_bio", payload: bio as unknown as Record<string, unknown> });

@@ -33,7 +33,7 @@ export async function PATCH(request: NextRequest) {
   if (article.status !== "queued") return NextResponse.json({ error: "Gambar hanya bisa diedit selama artikel masih berada di antrean." }, { status: 409 });
 
   const imageUrls = await Promise.all(parsed.data.imageUrls.map(async (url, index) =>
-    await storeArticleImageInBlob(`${article.id}-manual-${index + 1}`, url, article.sourceUrl) ?? url));
+    await storeArticleImageInBlob(`${article.id}-manual-${index + 1}`, url, article.sourceUrl, { feature: "manual-article-image" }) ?? url));
   const [updated] = await db.update(articles)
     .set({ manualImageUrls: imageUrls, imageUrls, imageUrl: imageUrls[0] ?? null, updatedAt: new Date() })
     .where(and(eq(articles.id, article.id), eq(articles.status, "queued")))

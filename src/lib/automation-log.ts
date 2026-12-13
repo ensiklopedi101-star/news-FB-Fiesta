@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, lt, notLike, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db";
 import { articles, automationLogs, publisherState, quizEditions, reels, rssSources } from "@/lib/schema";
 import { shortlinkOnlyHost } from "@/lib/host-routing";
@@ -182,6 +182,14 @@ export type DiagnosticsSnapshot = {
     detail: Record<string, unknown> | null;
     createdAt: string;
   }>;
+  blobUsage: {
+    windowDays: 7;
+    requests: number;
+    objects: number;
+    byFeature: Array<{ feature: string; requests: number; objects: number }>;
+    byOperation: Array<{ operation: string; requests: number; objects: number }>;
+    lastEventAt: string | null;
+  };
   schedule: ReturnType<typeof publishPolicy>;
   publishSchedule: ReturnType<typeof slotStateAt>;
 };
@@ -247,9 +255,62 @@ export async function getDiagnosticsSnapshot(eventLimit = 25): Promise<Diagnosti
 
   const recentEventsRaw = await db.select()
     .from(automationLogs)
+    .where(notLike(automationLogs.source, "blob-storage"))
     .orderBy(desc(automationLogs.createdAt))
     .limit(Math.max(10, Math.min(eventLimit, 80)))
     .catch(() => []);
+
+  const blobUsageRows = await db.select({ detail: automationLogs.detail, createdAt: automationLogs.createdAt })
+    .from(automationLogs)
+    .where(and(
+      eq(automationLogs.source, "blob-storage"),
+      gte(automationLogs.createdAt, new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)),
+    ))
+    .orderBy(desc(automationLogs.createdAt))
+    .limit(1_000)
+    .catch(() => []);
+  const featureTotals = new Map<string, { requests: number; objects: number }>();
+  const operationTotals = new Map<string, { requests: number; objects: number }>();
+  let blobRequests = 0;
+  let blobObjects = 0;
+  for (const row of blobUsageRows) {
+    const usage = row.detail?.blobUsage;
+    if (!usage || typeof usage !== "object" || Array.isArray(usage)) continue;
+    const record = usage as { feature?: unknown; operations?: unknown };
+    if (typeof record.feature !== "string" || !Array.isArray(record.operations)) continue;
+    let featureRequests = 0;
+    let featureObjects = 0;
+    for (const entry of record.operations) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+      const operation = entry as { operation?: unknown; requests?: unknown; objects?: unknown };
+      if (typeof operation.operation !== "string") continue;
+      const requests = typeof operation.requests === "number" && Number.isFinite(operation.requests) ? operation.requests : 0;
+      const objects = typeof operation.objects === "number" && Number.isFinite(operation.objects) ? operation.objects : 0;
+      if (requests <= 0 || objects < 0) continue;
+      const total = operationTotals.get(operation.operation) ?? { requests: 0, objects: 0 };
+      total.requests += requests;
+      total.objects += objects;
+      operationTotals.set(operation.operation, total);
+      featureRequests += requests;
+      featureObjects += objects;
+    }
+    if (featureRequests > 0) {
+      const total = featureTotals.get(record.feature) ?? { requests: 0, objects: 0 };
+      total.requests += featureRequests;
+      total.objects += featureObjects;
+      featureTotals.set(record.feature, total);
+      blobRequests += featureRequests;
+      blobObjects += featureObjects;
+    }
+  }
+  const blobUsage: DiagnosticsSnapshot["blobUsage"] = {
+    windowDays: 7,
+    requests: blobRequests,
+    objects: blobObjects,
+    byFeature: [...featureTotals].map(([feature, totals]) => ({ feature, ...totals })).sort((a, b) => b.requests - a.requests),
+    byOperation: [...operationTotals].map(([operation, totals]) => ({ operation, ...totals })).sort((a, b) => b.requests - a.requests),
+    lastEventAt: blobUsageRows[0]?.createdAt.toISOString() ?? null,
+  };
 
   const [lastCronEvent] = await db.select()
     .from(automationLogs)
@@ -421,6 +482,7 @@ export async function getDiagnosticsSnapshot(eventLimit = 25): Promise<Diagnosti
       detail: event.detail,
       createdAt: event.createdAt.toISOString(),
     })),
+    blobUsage,
     schedule: publishPolicy(),
     publishSchedule: slotStateAt(now),
   };

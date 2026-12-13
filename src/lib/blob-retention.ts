@@ -1,6 +1,7 @@
 import "server-only";
 import { list, del } from "@vercel/blob";
 import { DEFAULT_BLOB_RETENTION, pruneReason, type BlobPruneCandidate, type BlobRetentionPolicy } from "@/lib/blob-retention-policy";
+import { recordBlobOperationBatch } from "@/lib/blob-operation-log";
 
 /**
  * Vercel quotas are **account-wide**: three projects on the same team share one
@@ -44,11 +45,15 @@ export async function pruneBlobStorage(options: {
   const batchLimit = options.batchLimit ?? 1_000;
 
   const result: PruneResult = { scanned: 0, matched: 0, deleted: 0, bytesFreed: 0, dryRun: Boolean(options.dryRun), reasons: {}, failures: 0 };
+  let listRequests = 0;
+  let deleteRequests = 0;
+  let deleteObjectsAttempted = 0;
   const candidates: BlobPruneCandidate[] = [];
   let cursor: string | undefined;
 
   do {
     const page = await list({ token, cursor, limit: 500 });
+    listRequests += 1;
     for (const blob of page.blobs) {
       result.scanned += 1;
       const reason = pruneReason(blob.pathname, blob.uploadedAt, policy, now);
@@ -65,6 +70,8 @@ export async function pruneBlobStorage(options: {
     // `del` accepts an array; chunk it so a huge backlog never sends one giant request.
     for (let index = 0; index < selected.length; index += 100) {
       const chunk = selected.slice(index, index + 100);
+      deleteRequests += 1;
+      deleteObjectsAttempted += chunk.length;
       try {
         await del(chunk.map((item) => item.url), { token });
         result.deleted += chunk.length;
@@ -75,6 +82,16 @@ export async function pruneBlobStorage(options: {
       }
     }
   }
+
+  await recordBlobOperationBatch({
+    feature: "retention-cleanup",
+    trigger: "scheduled",
+    outcome: result.failures > 0 ? "error" : "ok",
+    operations: [
+      { operation: "list", requests: listRequests, objects: result.scanned },
+      { operation: "del", requests: deleteRequests, objects: deleteObjectsAttempted },
+    ],
+  });
 
   return result;
 }

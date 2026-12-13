@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { put } from "@vercel/blob";
+import { recordBlobOperationBatch } from "@/lib/blob-operation-log";
 import { eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -208,6 +209,11 @@ async function publishPreview(command: Extract<z.infer<typeof commandSchema>, { 
       return { number: slide.number, url: blob.url };
     }));
     imageUrls = uploaded.sort((a, b) => a.number - b.number).map((slide) => slide.url);
+    await recordBlobOperationBatch({
+      feature: "drama-review-publish",
+      trigger: "manual",
+      operations: [{ operation: "put", requests: uploaded.length, objects: uploaded.length }],
+    });
   } catch (error) {
     return failDraft(command.draftId, error instanceof Error ? `Gagal menyimpan aset carousel: ${error.message}` : "Gagal menyimpan aset carousel.", 502);
   }

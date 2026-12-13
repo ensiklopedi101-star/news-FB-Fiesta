@@ -120,7 +120,7 @@ export async function harvestLatestStories(options?: { budgetMs?: number }): Pro
         if (Date.now() >= blobDeadline) return;
         const storedImages = await Promise.all(imageUrls.map(async (url, index) => {
           if (isVercelBlobImageUrl(url) || Date.now() >= blobDeadline) return { url, uploaded: false };
-          const blobUrl = await storeArticleImageInBlob(`${id}-${index + 1}`, url, story.sourceUrl);
+          const blobUrl = await storeArticleImageInBlob(`${id}-${index + 1}`, url, story.sourceUrl, { feature: "rss-harvest" });
           return { url: blobUrl ?? url, uploaded: Boolean(blobUrl) };
         }));
         const storedUrls = storedImages.map((image) => image.url);
