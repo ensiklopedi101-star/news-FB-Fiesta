@@ -140,6 +140,14 @@ type SystemDiagnostics = {
     detail: Record<string, unknown> | null;
     createdAt: string;
   }>;
+  blobUsage: {
+    windowDays: 7;
+    requests: number;
+    objects: number;
+    byFeature: Array<{ feature: string; requests: number; objects: number }>;
+    byOperation: Array<{ operation: string; requests: number; objects: number }>;
+    lastEventAt: string | null;
+  };
 };
 
 type ContentManagerSettings = {
@@ -1430,6 +1438,31 @@ export default function Dashboard() {
             </strong>
             <small>{activeDiagnostics?.queue.queuedEntertainment ?? 0} di antrean · {activeDiagnostics?.queue.expiredLast24h ?? 0} kedaluwarsa (24j)</small>
           </article>
+        </section>
+
+        <section className="diagnostic-result" aria-label="Pencatatan operasi Blob" style={{ marginTop: 14 }}>
+          <strong>Operasi Blob tercatat · {activeDiagnostics?.blobUsage.windowDays ?? 7} hari terakhir</strong>
+          <span>
+            {activeDiagnostics?.blobUsage.requests ?? 0} permintaan SDK · {activeDiagnostics?.blobUsage.objects ?? 0} objek terkait
+          </span>
+          <small>Ini pencatatan panggilan aplikasi sebagai indikator, bukan angka tagihan resmi Vercel. Catatan terbaru: {formatDate(activeDiagnostics?.blobUsage.lastEventAt ?? null)}.</small>
+          {(activeDiagnostics?.blobUsage.byFeature.length ?? 0) === 0 ? (
+            <small>Belum ada operasi Blob tercatat sejak fitur ini dipasang.</small>
+          ) : (
+            <div className="feed-list">
+              {activeDiagnostics?.blobUsage.byFeature.map((item) => (
+                <article className="feed-row" key={item.feature}>
+                  <div className="feed-row-main">
+                    <strong>{item.feature.replaceAll("-", " ")}</strong>
+                    <small>{item.requests} permintaan · {item.objects} objek</small>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+          <small>
+            Rincian: {(activeDiagnostics?.blobUsage.byOperation ?? []).map((item) => `${item.operation.toUpperCase()} ${item.requests} req/${item.objects} objek`).join(" · ") || "belum tersedia"}
+          </small>
         </section>
 
         <div className="setup-grid" style={{ marginTop: 14 }}>

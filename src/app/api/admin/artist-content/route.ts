@@ -13,6 +13,7 @@ import { manualImageReferer } from "@/lib/manual-review";
 import { publishFacebookPagePost } from "@/lib/facebook";
 import { isInstagramPublishingEnabled, publishInstagramPost } from "@/lib/instagram";
 import { runStructuredAiTask } from "@/lib/ai";
+import { recordBlobOperationBatch } from "@/lib/blob-operation-log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -86,6 +87,11 @@ export async function POST(request: NextRequest) {
           const blob = await put(`artist/${id}/${revision}-${renderId}-${index + 1}.jpg`, card, { access: "public", contentType: "image/jpeg", addRandomSuffix: false, token });
           urls.push(blob.url);
         }
+        await recordBlobOperationBatch({
+          feature: "artist-card-preview",
+          trigger: "manual",
+          operations: [{ operation: "put", requests: urls.length, objects: urls.length }],
+        });
         const [item] = await db.update(artistContents).set({ status: "preview", previewUrls: urls, previewRevision: revision, errorMessage: null, updatedAt: new Date() })
           .where(and(eq(artistContents.id, id), eq(artistContents.status, "rendering"), eq(artistContents.revision, revision))).returning();
         return NextResponse.json({ item });

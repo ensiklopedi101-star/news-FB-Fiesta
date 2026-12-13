@@ -61,7 +61,7 @@ async function preview(value: unknown) {
   try {
     review.items = await Promise.all(review.items.map(async (item, index) => ({
       ...item,
-      imageUrl: await storeArticleImageInBlob(`${draftId}-review-${index + 1}`, item.imageUrl, manualImageReferer(item.imageUrl)) ?? item.imageUrl,
+      imageUrl: await storeArticleImageInBlob(`${draftId}-review-${index + 1}`, item.imageUrl, manualImageReferer(item.imageUrl), { feature: "manual-review" }) ?? item.imageUrl,
     })));
     const images = await renderManualReviewPreview(review);
     const draft = await saveEditorialDraft({ id: draftId, kind: "rating_top_5", payload: review as unknown as Record<string, unknown> });

@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { put } from "@vercel/blob";
+import { recordBlobOperationBatch } from "@/lib/blob-operation-log";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -93,6 +94,11 @@ async function createPreview() {
       addRandomSuffix: false,
       contentType: "image/jpeg",
       token: blobToken,
+    });
+    await recordBlobOperationBatch({
+      feature: "quiz-preview",
+      trigger: "manual",
+      operations: [{ operation: "put", requests: 1, objects: 1 }],
     });
     prepared.payload.imageUrl = blob.url;
     const draft = await saveEditorialDraft({
@@ -216,6 +222,11 @@ async function handleScheduled(request: NextRequest, forced: boolean) {
       addRandomSuffix: false,
       contentType: "image/jpeg",
       token: blobToken,
+    });
+    await recordBlobOperationBatch({
+      feature: "quiz-publish",
+      trigger: forced ? "manual" : "scheduled",
+      operations: [{ operation: "put", requests: 1, objects: 1 }],
     });
     prepared.payload.imageUrl = blob.url;
     const result = await publishQuizEdition(prepared.payload, editionId);

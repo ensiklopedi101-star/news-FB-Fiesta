@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { del, put } from "@vercel/blob";
+import { recordBlobOperationBatch } from "@/lib/blob-operation-log";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -176,6 +177,11 @@ async function handle(request: NextRequest, force: boolean) {
         (await put(`reels/${reelId}/frame-${index}.png`, png, {
           access: "public", addRandomSuffix: false, contentType: "image/png", token: blobToken,
         })).url));
+      await recordBlobOperationBatch({
+        feature: "reel-render",
+        trigger: "manual",
+        operations: [{ operation: "put", requests: frameUrls.length, objects: frameUrls.length }],
+      });
       video = await renderReelRemotely({
         endpoint: renderEndpoint,
         token: process.env.REELS_WORKER_TOKEN?.trim(),
@@ -192,6 +198,11 @@ async function handle(request: NextRequest, force: boolean) {
       videoUrl = (await put(`reels/${reelId}.mp4`, video, {
         access: "public", addRandomSuffix: false, contentType: "video/mp4", token: blobToken,
       })).url;
+      await recordBlobOperationBatch({
+        feature: "reel-render",
+        trigger: "manual",
+        operations: [{ operation: "put", requests: 1, objects: 1 }],
+      });
     }
 
     // The 1080×1920 frame PNGs are only needed while the worker encodes the video.
@@ -199,6 +210,11 @@ async function handle(request: NextRequest, force: boolean) {
     if (frameUrls.length) {
       try {
         await del(frameUrls, { token: blobToken! });
+        await recordBlobOperationBatch({
+          feature: "reel-render",
+          trigger: "manual",
+          operations: [{ operation: "del", requests: 1, objects: frameUrls.length }],
+        });
         console.info(`[reels] frames removed reel=${reelId} count=${frameUrls.length}`);
       } catch (cleanupError) {
         console.warn(`[reels] frame cleanup failed reel=${reelId}: ${cleanupError instanceof Error ? cleanupError.message : cleanupError}`);

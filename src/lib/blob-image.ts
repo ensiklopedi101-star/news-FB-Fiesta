@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { put } from "@vercel/blob";
 import { fetchOgImage, isVercelBlobImageUrl } from "./og-image";
+import { recordBlobOperationBatch, type BlobUsageFeature } from "./blob-operation-log";
 
 type BlobWriter = typeof put;
 
@@ -9,7 +10,7 @@ export async function storeArticleImageInBlob(
   articleId: string,
   imageUrl: string | null | undefined,
   sourceUrl: string,
-  options: { fetcher?: typeof fetch; blobWriter?: BlobWriter; token?: string } = {},
+  options: { fetcher?: typeof fetch; blobWriter?: BlobWriter; token?: string; feature?: BlobUsageFeature } = {},
 ): Promise<string | null> {
   if (!imageUrl || isVercelBlobImageUrl(imageUrl)) return null;
 
@@ -35,6 +36,12 @@ export async function storeArticleImageInBlob(
       contentType: image.contentType,
       token,
     });
+    if (!options.blobWriter) {
+      await recordBlobOperationBatch({
+        feature: options.feature ?? "manual-article-image",
+        operations: [{ operation: "put", requests: 1, objects: 1 }],
+      });
+    }
     return blob.url;
   } catch {
     console.error(`[og-image] Blob upload failed for article ${articleId}; source image URL was retained.`);

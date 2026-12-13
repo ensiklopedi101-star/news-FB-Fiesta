@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray, ne } from "drizzle-orm";
 import { put } from "@vercel/blob";
+import { recordBlobOperationBatch } from "@/lib/blob-operation-log";
 import { NextRequest, NextResponse } from "next/server";
 import { isAuthorized } from "@/lib/auth";
 import { getDb } from "@/lib/db";
@@ -64,6 +65,11 @@ export async function POST(request: NextRequest) {
         brand: process.env.PAGE_BRAND_ENTERTAINMENT?.trim() || "PopBeez" });
       // Never overwrite an approved/reviewed URL: it also acts as the preview revision token.
       const blob = await put(`quiz/${id}-${randomUUID()}.jpg`, grid, { access: "public", addRandomSuffix: false, contentType: "image/jpeg", token });
+      await recordBlobOperationBatch({
+        feature: "quiz-editor",
+        trigger: "manual",
+        operations: [{ operation: "put", requests: 1, objects: 1 }],
+      });
       await db.update(quizEditions).set({ status: "draft", imageUrl: blob.url, posterSources: sources, posterKeys: sources.map(s => s.imageUrl),
         reviewIds: [...new Set(sources.map(s => s.reviewId))], difficulties, approvedAt: null, errorMessage: null, updatedAt: new Date() })
         .where(and(eq(quizEditions.id, id), eq(quizEditions.status, "editing"), eq(quizEditions.imageUrl, previewUrl)));
